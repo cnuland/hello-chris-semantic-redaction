@@ -72,7 +72,7 @@
   <text x="764" y="262" text-anchor="middle" font-size="11" font-weight="700" fill="#1f5fbf">② redacted</text>
   <!-- direct path bypasses redaction, never the guardrail -->
   <path d="M566,350 C600,420 760,420 800,376" fill="none" stroke="#a15c00" stroke-width="2.5" marker-end="url(#o)"/>
-  <text x="684" y="428" text-anchor="middle" font-size="11" font-weight="700" fill="#a15c00">③ direct (PUBLIC only): skips redaction, never the guardrail</text>
+  <text x="690" y="430" text-anchor="end" font-size="11" font-weight="700" fill="#a15c00">③ direct (PUBLIC only): skips redaction, never the guardrail</text>
 
   <!-- egress -->
   <path d="M910,322 L988,322" fill="none" stroke="#3b4350" stroke-width="2.5" marker-end="url(#k)"/>
