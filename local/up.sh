@@ -21,7 +21,9 @@ GATEWAY_PORT="${GATEWAY_PORT:-8080}"; PORTAL_PORT="${PORTAL_PORT:-8088}"; POLICY
 log() { printf '\033[1m[up]\033[0m %s\n' "$*"; }
 
 # ---- images ----------------------------------------------------------------
-# Default: pull the published multi-arch images. Only Podman is needed.
+# Default: pull the published multi-arch images from quay.io/cnuland (mirrored
+# from ghcr.io/cnuland, byte-identical). Only Podman is needed.
+# PREFIX=ghcr.io/cnuland/hcsr- uses GHCR instead.
 # BUILD=1: build everything from source instead (see hack/build-images.sh).
 if [[ "${BUILD:-0}" == 1 ]]; then
   P="${PREFIX:-localhost/hcsr-}"; T="${TAG:-local}"
@@ -32,7 +34,7 @@ if [[ "${BUILD:-0}" == 1 ]]; then
   podman image exists "${P}modelcar:$T" || need+=(modelcar)
   for w in $(printf '%s\n' "${need[@]:-}" | sort -u); do [[ -n "$w" ]] && PREFIX="$P" TAG="$T" "$ROOT/hack/build-images.sh" "$w"; done
 else
-  P="${PREFIX:-ghcr.io/cnuland/hcsr-}"; T="${TAG:-main}"
+  P="${PREFIX:-quay.io/cnuland/hcsr-}"; T="${TAG:-main}"
   for i in redaction guardrail policy saas-edge portal llm-d-sc praxis modelcar; do
     podman image exists "$P$i:$T" || { log "pulling $P$i:$T"; podman pull -q "$P$i:$T" >/dev/null; }
   done
@@ -44,7 +46,7 @@ podman network exists "$NET" || podman network create "$NET" >/dev/null
 
 run() {  # run <name> [podman args...] -- <image> [cmd...]
   local name="$1"; shift
-  podman run -d --name "hcsr-$name" --network "$NET" --network-alias "hcsr-$name" --restart on-failure "$@" >/dev/null
+  podman run -d --name "hcsr-$name" --label io.hcsr.stack=local --network "$NET" --network-alias "hcsr-$name" --restart on-failure "$@" >/dev/null
   log "started $name"
 }
 

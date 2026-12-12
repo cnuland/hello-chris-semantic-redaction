@@ -23,8 +23,9 @@ Healthcare (PHI) is the example. The pattern isn't healthcare-specific.
 | **Demo from a terminal** | `demo/hcsr run --all` | Python 3 (stdlib only) |
 | **Demo in a browser** | the portal: `http://localhost:8088`, a port-forward, or its Route | |
 
-Images are published, multi-arch (amd64 + arm64), at `ghcr.io/cnuland/hcsr-*`,
-so nothing has to be built to run the pattern. Building from source is optional.
+Images are published multi-arch (amd64 + arm64) at `quay.io/cnuland/hcsr-*` and
+`ghcr.io/cnuland/hcsr-*` (byte-identical mirrors), so nothing has to be built to run
+the pattern. Building from source is optional.
 
 ---
 
@@ -75,7 +76,7 @@ Praxis config file and the same scenarios as the Kubernetes deployment.
 ```bash
 git clone https://github.com/cnuland/hello-chris-semantic-redaction.git
 cd hello-chris-semantic-redaction
-local/up.sh            # pulls the published images (~1.5 GB) and starts the stack
+local/up.sh            # pulls the published images from quay.io/cnuland (~1.5 GB) and starts the stack
 demo/hcsr run --all    # every scenario, explained
 open http://localhost:8088
 local/down.sh          # stop
@@ -193,8 +194,24 @@ TARGET=kubernetes NAMESPACE=hcsr hack/e2e.sh                 # validate
 ```
 
 No namespace is baked in: pass any one with `-n`. For an Ingress, point it at
-the `hcsr-portal` and `hcsr-praxis` Services (port 8080). The NetworkPolicies need
-a CNI that enforces them (most do; kind's default does too).
+the `hcsr-portal` and `hcsr-praxis` Services (port 8080).
+
+**CNI requirement.** The NetworkPolicies need a CNI that enforces them *statefully*,
+meaning replies to connections a pod starts are allowed back in. OVN-Kubernetes
+(OpenShift), Calico and Cilium all do. **kind's default CNI (kindnet) doesn't**: every
+pod with an ingress policy loses its replies, DNS included, and nothing works. For
+kind, use Calico:
+
+```bash
+cat > kind-calico.yaml <<'K'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking: {disableDefaultCNI: true, podSubnet: 192.168.0.0/16}
+K
+kind create cluster --name hcsr --config kind-calico.yaml
+kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/calico.yaml
+kubectl -n kube-system rollout status ds/calico-node --timeout=300s
+```
 
 ### OpenShift
 
@@ -228,7 +245,8 @@ kustomize edit set image hcsr-policy=quay.io/me/hcsr-policy:v1    # repeat per i
 
 ### What the NetworkPolicies enforce
 
-These were verified on a live OpenShift deployment with probes from inside the pods:
+These were verified with probes from inside the pods, on OpenShift (OVN-Kubernetes)
+and on Kubernetes (kind + Calico), with identical results:
 
 | Attempt | Result |
 |---|---|
@@ -342,7 +360,7 @@ by R3. Every occurrence of a detected value is redacted, including bare repeat m
 python3 -m venv .venv && .venv/bin/pip install -r services/policy/requirements.txt pytest
 .venv/bin/python -m pytest tests          # 41 unit tests: detection, missed PII, restore, rails, matrix
 hack/e2e.sh                               # live Podman stack
-TARGET=kubernetes NAMESPACE=hcsr hack/e2e.sh   # any cluster (port-forward)
+TARGET=kubernetes NAMESPACE=hcsr hack/e2e.sh   # any cluster (port-forward); validated on kind + Calico
 TARGET=openshift  NAMESPACE=hcsr hack/e2e.sh   # OpenShift (Routes)
 ```
 

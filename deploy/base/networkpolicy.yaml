@@ -1,6 +1,11 @@
 # The trust boundary, enforced by the network rather than by convention.
 # Every policy selects only this demo's pods; nothing else in the namespace is affected.
 #
+# Requires a CNI that enforces NetworkPolicy STATEFULLY (OVN-Kubernetes, Calico,
+# Cilium, ...): replies to connections a pod starts must be allowed as return
+# traffic. kind's default CNI (kindnet) does not track state, so on kindnet every
+# pod with an ingress policy loses replies (DNS included); use kind with Calico.
+#
 # 1. Nobody bypasses the gateway: only Praxis may reach the policy service's zone ports.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -9,7 +14,8 @@ spec:
   podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-policy}}
   policyTypes: [Ingress]
   ingress:
-    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-praxis}}}]
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-praxis}}
 ---
 # 2. The redaction service holds the placeholder->value maps (PHI). Only the
 #    policy service may talk to it, so nothing else can ask for a restore.
@@ -20,7 +26,8 @@ spec:
   podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-redaction}}
   policyTypes: [Ingress]
   ingress:
-    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-policy}}}]
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-policy}}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -29,7 +36,8 @@ spec:
   podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-guardrail}}
   policyTypes: [Ingress]
   ingress:
-    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-policy}}}]
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-policy}}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -57,6 +65,8 @@ spec:
   policyTypes: [Egress]
   egress:
     - to: [{podSelector: {}}]
-    # DNS, wherever the cluster runs it (kube-system on Kubernetes, openshift-dns on OpenShift).
-    - to: [{namespaceSelector: {}}]
-      ports: [{protocol: UDP, port: 5353}, {protocol: TCP, port: 5353}, {protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    # DNS, matched by port only: where cluster DNS runs, how its pods are
+    # labelled, and which port it serves (53; 5353 on OpenShift) all vary by
+    # distribution. Trade-off: these pods may send DNS queries off-cluster.
+    # They still can't open any other connection outside the namespace.
+    - ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}, {protocol: UDP, port: 5353}, {protocol: TCP, port: 5353}]
