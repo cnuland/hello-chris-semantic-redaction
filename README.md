@@ -362,12 +362,18 @@ python3 -m venv .venv && .venv/bin/pip install -r services/policy/requirements.t
 hack/e2e.sh                               # live Podman stack
 TARGET=kubernetes NAMESPACE=hcsr hack/e2e.sh   # any cluster (port-forward); validated on kind + Calico
 TARGET=openshift  NAMESPACE=hcsr hack/e2e.sh   # OpenShift (Routes)
+
+# GitOps-managed? Self-heal would restore the classifier during the fail-closed
+# test, so name the Application and the script pauses auto-sync for that step:
+ARGOCD_APP=hello-chris-semantic-redaction ARGOCD_NS=openshift-gitops TARGET=openshift NAMESPACE=hcsr hack/e2e.sh
 ```
 
 `hack/e2e.sh` runs every scenario through the gateway and asserts its outcome. On
 redacted runs it also asserts that no restored value reached the external model and
 that the marker and privacy note are present. It exercises the portal API, then
 stops the sensitivity classifier and confirms a REGULATED prompt stays local.
+Validated end to end on Podman, on Kubernetes (kind + Calico), and on OpenShift
+deployed by Argo CD.
 
 ---
 

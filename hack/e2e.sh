@@ -38,8 +38,31 @@ if [[ "$TARGET" == podman ]]; then
   down() { podman stop -t 1 hcsr-sc-sensitivity >/dev/null; }
   up()   { podman start hcsr-sc-sensitivity >/dev/null; for _ in $(seq 1 30); do podman logs hcsr-sc-sensitivity 2>&1 | tail -1 | grep -q READY && return; sleep 1; done; }
 else
-  down() { kubectl scale -n "$NS" deploy/hcsr-sc-sensitivity --replicas=0 >/dev/null; kubectl wait -n "$NS" --for=delete pod -l app.kubernetes.io/name=hcsr-sc-sensitivity --timeout=90s >/dev/null 2>&1 || true; }
-  up()   { kubectl scale -n "$NS" deploy/hcsr-sc-sensitivity --replicas=1 >/dev/null; kubectl rollout status -n "$NS" deploy/hcsr-sc-sensitivity --timeout=300s >/dev/null; }
+  # Outage injection. Under Argo CD self-heal, a scaled-down Deployment comes
+  # straight back (and NetworkPolicies are allow-lists, so a "deny" can't
+  # override the policy that admits Praxis). So when the stack is Argo-managed,
+  # auto-sync is paused for the test: set ARGOCD_APP (and ARGOCD_NS, where the
+  # Application lives). Without them, the test is skipped, not faked.
+  ARGO_TRACKED=$(kubectl get -n "$NS" deploy/hcsr-sc-sensitivity -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/tracking-id}{.metadata.labels.app\.kubernetes\.io/instance}' 2>/dev/null || true)
+  APP="applications.argoproj.io/${ARGOCD_APP:-}"; APPNS="${ARGOCD_NS:-$NS}"
+  down() {
+    if [[ -n "${ARGOCD_APP:-}" ]]; then
+      kubectl patch -n "$APPNS" "$APP" --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null
+    fi
+    kubectl scale -n "$NS" deploy/hcsr-sc-sensitivity --replicas=0 >/dev/null
+    # Wait until NO classifier pod exists: a Terminating pod still serves its
+    # established connections through the grace period.
+    for _ in $(seq 1 60); do
+      [[ -z "$(kubectl get pods -n "$NS" -l app.kubernetes.io/name=hcsr-sc-sensitivity -o name 2>/dev/null)" ]] && return 0; sleep 2
+    done
+  }
+  up() {
+    kubectl scale -n "$NS" deploy/hcsr-sc-sensitivity --replicas=1 >/dev/null
+    if [[ -n "${ARGOCD_APP:-}" ]]; then
+      kubectl patch -n "$APPNS" "$APP" --type merge -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}' >/dev/null
+    fi
+    kubectl rollout status -n "$NS" deploy/hcsr-sc-sensitivity --timeout=300s >/dev/null
+  }
 fi
 echo "gateway $GATEWAY"; echo "portal  $PORTAL"
 
@@ -56,6 +79,11 @@ d=$(curl -fsS "$PORTAL/api/run" -H 'content-type: application/json' \
 [[ "$d" == local-small ]] && ok "portal → gateway round trip ($d)" || bad "portal → gateway round trip ($d)"
 
 echo; echo "[3] fail-closed with the sensitivity classifier down"
+if [[ "$TARGET" != podman && -n "${ARGO_TRACKED:-}" && -z "${ARGOCD_APP:-}" ]]; then
+  echo "  SKIP  managed by Argo CD; self-heal would restore the classifier mid-test."
+  echo "        Rerun with ARGOCD_APP=<application> ARGOCD_NS=<its namespace> to pause auto-sync for the test."
+  echo; echo "$pass passed, $fail failed, 1 skipped"; [[ $fail -eq 0 ]]; exit
+fi
 down
 PROMPT=$("$PY" -c 'import json;print(json.dumps({"model":"auto","messages":[{"role":"user","content":[s for s in json.load(open("'"$ROOT"'/demo/scenarios.json")) if s["id"]=="S3"][0]["prompt"]}]}))')
 out=$(curl -sS -m 60 "$GATEWAY/v1/chat/completions" -H 'content-type: application/json' -d "$PROMPT" \
