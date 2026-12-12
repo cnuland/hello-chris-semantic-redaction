@@ -43,7 +43,7 @@ def call(gateway: str, prompt: str) -> dict:
         with urllib.request.urlopen(req, timeout=180) as resp:
             body = json.loads(resp.read())
     except urllib.error.URLError as e:
-        sys.exit(f"cannot reach the gateway at {gateway}: {e}\n  local:     local/up.sh\n  openshift: export HCSR_GATEWAY=https://$(oc get route hcsr-gateway -o jsonpath='{{.spec.host}}')")
+        sys.exit(f"cannot reach the gateway at {gateway}: {e}\n  local:     local/up.sh\n  kubernetes: kubectl port-forward -n hcsr svc/hcsr-praxis 8080:8080\n  openshift: export HCSR_GATEWAY=https://$(oc get route hcsr-gateway -n hcsr -o jsonpath='{{.spec.host}}')")
     if "exchange" not in body:
         sys.exit(f"{gateway} answered without an exchange record -- is it the Praxis gateway of this demo?")
     return body["exchange"]

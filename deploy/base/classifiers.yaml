@@ -1,5 +1,6 @@
 # llm-d-sc, one Deployment per signal. One server serves exactly one taxonomy.
-# Weights come from the ModelCar image via an initContainer copy.
+# Weights come from the ModelCar image via an initContainer copy, which works on
+# every Kubernetes version (no image-volume feature gate needed).
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: hcsr-sc-sensitivity, labels: {app.kubernetes.io/name: hcsr-sc-sensitivity, app.kubernetes.io/component: classifier}}
@@ -11,13 +12,13 @@ spec:
     spec:
       initContainers:
         - name: modelcar
-          image: hcsr-modelcar:latest
+          image: hcsr-modelcar
           command: ["cp", "-R", "/models/sensitivity/.", "/mnt/models/"]
           volumeMounts: [{name: models, mountPath: /mnt/models}]
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
       containers:
         - name: llm-d-sc
-          image: hcsr-llm-d-sc:latest
+          image: hcsr-llm-d-sc
           env:
             - {name: LLM_D_SC_CLASSIFIER, value: sensitivity}
             - {name: LLM_D_SC_MODEL_DIR, value: /models}
@@ -50,13 +51,13 @@ spec:
     spec:
       initContainers:
         - name: modelcar
-          image: hcsr-modelcar:latest
+          image: hcsr-modelcar
           command: ["cp", "-R", "/models/complexity/.", "/mnt/models/"]
           volumeMounts: [{name: models, mountPath: /mnt/models}]
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
       containers:
         - name: llm-d-sc
-          image: hcsr-llm-d-sc:latest
+          image: hcsr-llm-d-sc
           env:
             - {name: LLM_D_SC_CLASSIFIER, value: complexity}
             - {name: LLM_D_SC_MODEL_DIR, value: /models}

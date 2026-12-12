@@ -4,7 +4,8 @@
 # Same containers, same Praxis config file, same scenario catalogue as the
 # OpenShift deployment, so what you prove here is what you deploy there.
 #
-#   local/up.sh           start (fetches models and builds missing images)
+#   local/up.sh           start (pulls the published images)
+#   BUILD=1 local/up.sh   build every image from source first
 #   local/down.sh         stop and remove everything
 #
 # Ports on your machine (override with env):
@@ -14,20 +15,28 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NET=hcsr
-P="${PREFIX:-localhost/hcsr-}"; T="${TAG:-local}"
 SIM="${SIM_IMAGE:-ghcr.io/llm-d/llm-d-inference-sim:v1.0.2}"
-MODELS="${MODELS_DIR:-$ROOT/models}"
 GATEWAY_PORT="${GATEWAY_PORT:-8080}"; PORTAL_PORT="${PORTAL_PORT:-8088}"; POLICY_PORT="${POLICY_PORT:-8090}"
 
 log() { printf '\033[1m[up]\033[0m %s\n' "$*"; }
 
-# ---- prerequisites ----------------------------------------------------------
-[[ -f "$MODELS/complexity/model.safetensors" && -f "$MODELS/sensitivity/model.safetensors" ]] || "$ROOT/hack/fetch-models.sh" "$MODELS"
-need=()
-for i in redaction guardrail policy saas-edge portal; do podman image exists "$P$i:$T" || need+=(apps); done
-podman image exists "${P}llm-d-sc:$T" || need+=(llm-d-sc)
-podman image exists "${P}praxis:$T" || need+=(praxis)
-for w in $(printf '%s\n' "${need[@]:-}" | sort -u); do [[ -n "$w" ]] && PREFIX="$P" TAG="$T" "$ROOT/hack/build-images.sh" "$w"; done
+# ---- images ----------------------------------------------------------------
+# Default: pull the published multi-arch images. Only Podman is needed.
+# BUILD=1: build everything from source instead (see hack/build-images.sh).
+if [[ "${BUILD:-0}" == 1 ]]; then
+  P="${PREFIX:-localhost/hcsr-}"; T="${TAG:-local}"
+  need=()
+  for i in redaction guardrail policy saas-edge portal; do podman image exists "$P$i:$T" || need+=(apps); done
+  podman image exists "${P}llm-d-sc:$T" || need+=(llm-d-sc)
+  podman image exists "${P}praxis:$T" || need+=(praxis)
+  podman image exists "${P}modelcar:$T" || need+=(modelcar)
+  for w in $(printf '%s\n' "${need[@]:-}" | sort -u); do [[ -n "$w" ]] && PREFIX="$P" TAG="$T" "$ROOT/hack/build-images.sh" "$w"; done
+else
+  P="${PREFIX:-ghcr.io/cnuland/hcsr-}"; T="${TAG:-main}"
+  for i in redaction guardrail policy saas-edge portal llm-d-sc praxis modelcar; do
+    podman image exists "$P$i:$T" || { log "pulling $P$i:$T"; podman pull -q "$P$i:$T" >/dev/null; }
+  done
+fi
 podman image exists "$SIM" || podman pull -q "$SIM" >/dev/null
 
 podman network exists "$NET" || podman network create "$NET" >/dev/null
@@ -40,8 +49,11 @@ run() {  # run <name> [podman args...] -- <image> [cmd...]
 }
 
 # ---- llm-d-sc: one process per signal ---------------------------------------
+# Weights come from the ModelCar image, mounted read-only: the same artifact
+# the Kubernetes deployment uses, and no separate model download.
 for c in complexity sensitivity; do
-  run "sc-$c" -v "$MODELS/$c:/models:ro,Z" -e LLM_D_SC_CLASSIFIER="$c" "${P}llm-d-sc:$T"
+  run "sc-$c" --mount "type=image,source=${P}modelcar:$T,destination=/modelcar" \
+      -e LLM_D_SC_MODEL_DIR="/modelcar/models/$c" -e LLM_D_SC_CLASSIFIER="$c" "${P}llm-d-sc:$T"
 done
 
 # ---- simulated vLLM model servers --------------------------------------------

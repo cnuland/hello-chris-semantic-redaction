@@ -9,7 +9,8 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths-ignore: ["**.md", "docs/**"]
+    # Manifests, scripts and tests don't change any image.
+    paths-ignore: ["**.md", "docs/**", "deploy/**", "local/**", "tests/**", "hack/e2e.sh"]
   workflow_dispatch: {}
 
 permissions:

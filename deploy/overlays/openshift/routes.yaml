@@ -1,0 +1,19 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: hcsr-gateway
+  annotations: {haproxy.router.openshift.io/timeout: 180s}
+spec:
+  to: {kind: Service, name: hcsr-praxis}
+  port: {targetPort: http}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: hcsr-portal
+  annotations: {haproxy.router.openshift.io/timeout: 180s}
+spec:
+  to: {kind: Service, name: hcsr-portal}
+  port: {targetPort: http}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}

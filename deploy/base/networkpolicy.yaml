@@ -57,5 +57,6 @@ spec:
   policyTypes: [Egress]
   egress:
     - to: [{podSelector: {}}]
-    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}}]
+    # DNS, wherever the cluster runs it (kube-system on Kubernetes, openshift-dns on OpenShift).
+    - to: [{namespaceSelector: {}}]
       ports: [{protocol: UDP, port: 5353}, {protocol: TCP, port: 5353}, {protocol: UDP, port: 53}, {protocol: TCP, port: 53}]

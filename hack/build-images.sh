@@ -5,9 +5,10 @@
 #   hack/build-images.sh apps       # only the five Python services
 #   hack/build-images.sh llm-d-sc   # only llm-d-sc
 #   hack/build-images.sh praxis     # only Praxis + llm_d_sc filter
+#   hack/build-images.sh modelcar   # only the classifier-weights image
 #
 # Tags are localhost/hcsr-<name>:local unless PREFIX/TAG are set, e.g.
-#   PREFIX=quay.io/me/hcsr- TAG=v1 hack/build-images.sh apps
+#   PREFIX=quay.io/me/hcsr- TAG=v1 PUSH=1 hack/build-images.sh   # build + push to your registry
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFIX="${PREFIX:-localhost/hcsr-}"
@@ -38,11 +39,21 @@ llm_d_sc() {
 }
 
 praxis() { IMAGE="${PREFIX}praxis:${TAG}" "$ROOT/hack/build-praxis.sh"; }
+modelcar() { IMAGE="${PREFIX}modelcar:${TAG}" "$ROOT/hack/build-modelcar.sh"; }
+
+push() {  # PUSH=1: push what was built, e.g. to your own registry
+  [[ "${PUSH:-0}" == 1 ]] || return 0
+  for i in redaction guardrail policy saas-edge portal llm-d-sc praxis modelcar; do
+    podman image exists "${PREFIX}$i:${TAG}" && podman push "${PREFIX}$i:${TAG}"
+  done
+}
 
 case "$WHAT" in
   apps) apps ;;
   llm-d-sc) llm_d_sc ;;
   praxis) praxis ;;
-  all) apps; llm_d_sc; praxis ;;
-  *) echo "usage: $0 [all|apps|llm-d-sc|praxis]" >&2; exit 2 ;;
+  modelcar) modelcar ;;
+  all) apps; llm_d_sc; praxis; modelcar ;;
+  *) echo "usage: $0 [all|apps|llm-d-sc|praxis|modelcar]" >&2; exit 2 ;;
 esac
+push

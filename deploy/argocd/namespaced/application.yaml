@@ -9,14 +9,10 @@ spec:
   source:
     repoURL: https://github.com/cnuland/hello-chris-semantic-redaction.git
     targetRevision: main
-    path: deploy/overlays/tmm
+    path: deploy/overlays/openshift
   destination:
     server: https://kubernetes.default.svc
-    namespace: user-cnuland
+    namespace: REPLACE_WITH_YOUR_NAMESPACE   # the namespace this Application and the instance live in
   syncPolicy:
     automated: {prune: true, selfHeal: true}
     syncOptions: [ApplyOutOfSyncOnly=true]
-  ignoreDifferences:
-    - group: image.openshift.io
-      kind: ImageStream
-      jsonPointers: [/spec/tags]

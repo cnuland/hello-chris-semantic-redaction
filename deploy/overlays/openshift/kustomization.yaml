@@ -1,0 +1,14 @@
+# OpenShift: the base plus TLS Routes for the gateway and the portal.
+#
+#   oc new-project hcsr          # or any project you own
+#   oc apply -k deploy/overlays/openshift -n hcsr
+#
+# Everything runs under the default restricted-v2 SCC; no extra privileges.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - routes.yaml
+labels:
+  - pairs: {app.kubernetes.io/part-of: hcsr}
+    includeSelectors: false

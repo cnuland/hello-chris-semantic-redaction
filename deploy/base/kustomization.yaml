@@ -1,15 +1,14 @@
-# hello-chris-semantic-redaction -- the whole pattern, for any OpenShift namespace.
+# hello-chris-semantic-redaction -- the whole pattern, for ANY Kubernetes cluster.
 #
-#   oc project <ns>
-#   oc apply -k deploy/base                 # objects (ImageStreams resolve names in-namespace)
-#   hack/openshift-build.sh                 # build the images in-cluster
+#   kubectl create namespace hcsr
+#   kubectl apply -k deploy/base -n hcsr
 #
-# Overlays set the namespace and anything cluster-specific (deploy/overlays/tmm).
+# No namespace is set here on purpose: choose one with -n, or with Argo CD's
+# destination.namespace. Images come from GHCR, pinned below. To use your own
+# registry: cd deploy/base && kustomize edit set image hcsr-policy=<registry>/hcsr-policy:<tag>
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - images.yaml
-  - builds.yaml
   - classifiers.yaml
   - models.yaml
   - services.yaml
@@ -23,3 +22,12 @@ labels:
 configMapGenerator:
   - name: hcsr-praxis-config
     files: [config.yaml=praxis/config.yaml]
+images:
+  - {name: hcsr-redaction, newName: ghcr.io/cnuland/hcsr-redaction, newTag: main}
+  - {name: hcsr-guardrail, newName: ghcr.io/cnuland/hcsr-guardrail, newTag: main}
+  - {name: hcsr-policy,    newName: ghcr.io/cnuland/hcsr-policy,    newTag: main}
+  - {name: hcsr-saas-edge, newName: ghcr.io/cnuland/hcsr-saas-edge, newTag: main}
+  - {name: hcsr-portal,    newName: ghcr.io/cnuland/hcsr-portal,    newTag: main}
+  - {name: hcsr-llm-d-sc,  newName: ghcr.io/cnuland/hcsr-llm-d-sc,  newTag: main}
+  - {name: hcsr-praxis,    newName: ghcr.io/cnuland/hcsr-praxis,    newTag: main}
+  - {name: hcsr-modelcar,  newName: ghcr.io/cnuland/hcsr-modelcar,  newTag: main}

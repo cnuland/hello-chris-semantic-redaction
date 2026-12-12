@@ -11,7 +11,7 @@ spec:
     spec:
       containers:
         - name: redaction
-          image: hcsr-redaction:latest
+          image: hcsr-redaction
           env:
             - {name: MAPPING_TTL_SECONDS, value: "900"}
           ports: [{name: http, containerPort: 8080}]
@@ -37,7 +37,7 @@ spec:
     spec:
       containers:
         - name: guardrail
-          image: hcsr-guardrail:latest
+          image: hcsr-guardrail
           env: []
           ports: [{name: http, containerPort: 8080}]
           readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5}
@@ -62,7 +62,7 @@ spec:
     spec:
       containers:
         - name: saas-edge
-          image: hcsr-saas-edge:latest
+          image: hcsr-saas-edge
           env:
             - {name: UPSTREAM_BASE_URL, value: "http://hcsr-sim-external:8000"}
             - {name: UPSTREAM_MODEL, value: "frontier-sim"}
@@ -90,7 +90,7 @@ spec:
     spec:
       containers:
         - name: policy
-          image: hcsr-policy:latest
+          image: hcsr-policy
           env:
             - {name: LLM_D_SC_COST_ADDR, value: "hcsr-sc-complexity:50051"}
             - {name: LLM_D_SC_SENSITIVITY_ADDR, value: "hcsr-sc-sensitivity:50051"}

@@ -2,7 +2,7 @@
 # build-modelcar.sh -- stage the two classifier models into a ModelCar build context.
 #
 #   hack/build-modelcar.sh              # stage + podman build localhost/hcsr-modelcar:local
-#   STAGE_ONLY=1 hack/build-modelcar.sh # print the staged dir (for oc start-build --from-dir)
+#   STAGE_ONLY=1 hack/build-modelcar.sh # print the staged dir (used by CI)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODELS="${MODELS_DIR:-$ROOT/models}"

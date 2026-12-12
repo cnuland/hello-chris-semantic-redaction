@@ -1,4 +1,5 @@
-# A namespace-scoped Argo CD instance, managed by the OpenShift GitOps operator.
+# A namespace-scoped Argo CD instance, managed by the OpenShift GitOps operator
+# (or the upstream argocd-operator).
 #
 # For when you can't create Applications in openshift-gitops (a shared cluster,
 # a user project). The instance manages only its own namespace, which is all

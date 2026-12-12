@@ -10,7 +10,7 @@ spec:
     spec:
       containers:
         - name: portal
-          image: hcsr-portal:latest
+          image: hcsr-portal
           envFrom: [{configMapRef: {name: hcsr-portal-config}}]
           ports: [{name: http, containerPort: 8080}]
           readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5}
@@ -22,26 +22,3 @@ metadata: {name: hcsr-portal}
 spec:
   selector: {app.kubernetes.io/name: hcsr-portal}
   ports: [{name: http, port: 8080, targetPort: 8080}]
----
-apiVersion: route.openshift.io/v1
-kind: Route
-metadata:
-  name: hcsr-portal
-  annotations: {haproxy.router.openshift.io/timeout: 180s}
-spec:
-  to: {kind: Service, name: hcsr-portal}
-  port: {targetPort: http}
-  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
----
-apiVersion: image.openshift.io/v1
-kind: ImageStream
-metadata: {name: hcsr-portal}
-spec: {lookupPolicy: {local: true}}
----
-apiVersion: build.openshift.io/v1
-kind: BuildConfig
-metadata: {name: hcsr-portal}
-spec:
-  source: {type: Binary}
-  strategy: {dockerStrategy: {dockerfilePath: services/portal/Containerfile}}
-  output: {to: {kind: ImageStreamTag, name: "hcsr-portal:latest"}}

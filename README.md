@@ -17,10 +17,14 @@ Healthcare (PHI) is the example. The pattern isn't healthcare-specific.
 | Run it | Command | Needs |
 |---|---|---|
 | **Locally, no Kubernetes** | `local/up.sh` | Podman |
-| **On OpenShift** | `oc apply -k deploy/overlays/tmm` + `hack/openshift-build.sh` | `oc`, a namespace |
-| **With GitOps** | `deploy/argocd/application.yaml` | OpenShift GitOps |
+| **Any Kubernetes cluster** | `kubectl apply -k deploy/base -n hcsr` | `kubectl` |
+| **OpenShift** | `oc apply -k deploy/overlays/openshift -n hcsr` | `oc` |
+| **GitOps** | `deploy/argocd/` (Argo CD or OpenShift GitOps) | Argo CD |
 | **Demo from a terminal** | `demo/hcsr run --all` | Python 3 (stdlib only) |
-| **Demo in a browser** | the portal: `http://localhost:8088` or its Route | |
+| **Demo in a browser** | the portal: `http://localhost:8088`, a port-forward, or its Route | |
+
+Images are published, multi-arch (amd64 + arm64), at `ghcr.io/cnuland/hcsr-*`,
+so nothing has to be built to run the pattern. Building from source is optional.
 
 ---
 
@@ -66,14 +70,12 @@ pseudonymized. See [S5](#the-scenarios).
 ## Quick start: Podman (no Kubernetes)
 
 For local development and offline demos. It runs the same containers, the same
-Praxis config file and the same scenarios as the OpenShift deployment.
+Praxis config file and the same scenarios as the Kubernetes deployment.
 
 ```bash
-git clone https://github.com/cnuland/hello-chris-semantic-redaction.git && cd hello-chris-semantic-redaction
-# Praxis and the llm_d_sc filter crate are built from source (no published image yet):
-git clone --branch v0.5.2 https://github.com/praxis-proxy/praxis.git ~/praxis
-git clone https://github.com/cnuland/llm-d-sc-praxis-filter.git ~/llm-d-sc-praxis-filter
-local/up.sh            # first run: fetches models (~180 MB), builds images (~15 min, two Rust builds)
+git clone https://github.com/cnuland/hello-chris-semantic-redaction.git
+cd hello-chris-semantic-redaction
+local/up.sh            # pulls the published images (~1.5 GB) and starts the stack
 demo/hcsr run --all    # every scenario, explained
 open http://localhost:8088
 local/down.sh          # stop
@@ -84,7 +86,7 @@ local/down.sh          # stop
 | Container | What it is |
 |---|---|
 | `hcsr-praxis` | Praxis gateway with the `llm_d_sc` filter compiled in · **:8080** on your machine |
-| `hcsr-sc-sensitivity`, `hcsr-sc-complexity` | llm-d-sc, one process per taxonomy (gRPC) |
+| `hcsr-sc-sensitivity`, `hcsr-sc-complexity` | llm-d-sc, one process per taxonomy (gRPC); weights mounted from the ModelCar image |
 | `hcsr-policy` | the orchestrator: zone cap, cost decision, redact → guard → send → restore |
 | `hcsr-redaction` | healthcare PII detection + reversible pseudonymization; holds the maps |
 | `hcsr-guardrail` | independent egress and response checks |
@@ -92,12 +94,22 @@ local/down.sh          # stop
 | `hcsr-sim-local-small`, `-local-large`, `-external` | **simulated vLLM** servers ([llm-d-inference-sim](https://github.com/llm-d/llm-d-inference-sim)), so no GPU is needed |
 | `hcsr-portal` | the visual portal · **:8088** |
 
-Prerequisites: Podman 5+ (give the machine 8 GB+ for the Rust builds), `curl`,
-`git`, `rsync`, and Python 3 for the CLI. The two Praxis checkouts above can live
-anywhere if you set `PRAXIS_ROOT` and `FILTER_REPO`. llm-d-sc is cloned from upstream
-automatically, at the pinned commit.
+Prerequisites: Podman 5+, `curl`, Python 3 for the CLI. Ports can be changed
+with `GATEWAY_PORT`, `PORTAL_PORT`, `POLICY_PORT`.
 
-Ports can be changed with `GATEWAY_PORT`, `PORTAL_PORT`, `POLICY_PORT`.
+### Building from source (optional)
+
+```bash
+git clone --branch v0.5.2 https://github.com/praxis-proxy/praxis.git ~/praxis
+git clone https://github.com/cnuland/llm-d-sc-praxis-filter.git ~/llm-d-sc-praxis-filter
+BUILD=1 local/up.sh                       # builds all 8 images locally (~20 min: two Rust builds)
+PREFIX=quay.io/me/hcsr- TAG=v1 PUSH=1 hack/build-images.sh   # build and push to your own registry
+```
+
+Give the Podman machine 8 GB+ of memory for the Rust builds. llm-d-sc is cloned from
+upstream at a pinned commit; set `PRAXIS_ROOT` / `FILTER_REPO` if your Praxis
+checkouts live elsewhere. `.github/workflows/images.yml` builds the published images
+the same way, on native amd64 and arm64 runners.
 
 ---
 
@@ -114,8 +126,9 @@ demo/hcsr ask "Patient: Jane Roe, MRN: 7731902 ... derive step by step ..."
 demo/hcsr run S3 --json                # the raw exchange record
 demo/hcsr matrix
 
-# against OpenShift
-export HCSR_GATEWAY=https://$(oc get route hcsr-gateway -o jsonpath='{.spec.host}')
+# against a cluster
+kubectl port-forward -n hcsr svc/hcsr-praxis 8080:8080 &                      # any Kubernetes
+export HCSR_GATEWAY=https://$(oc get route hcsr-gateway -n hcsr -o jsonpath='{.spec.host}')   # or an OpenShift Route
 demo/hcsr run --all
 ```
 
@@ -129,7 +142,7 @@ with the privacy note).
 
 ## The portal
 
-Open `http://localhost:8088` (Podman) or the `hcsr-portal` Route (OpenShift). Pick
+Open `http://localhost:8088` (Podman or a port-forward) or the `hcsr-portal` Route (OpenShift). Pick
 a scenario or paste your own text. The portal shows the request's path lit up
 across the trust boundary, both classifications, the highlighted matrix cell, a
 side-by-side diff of the raw and pseudonymized text, every guardrail rail, the
@@ -142,75 +155,80 @@ Deep links run a scenario on load, one bookmark per beat of a talk:
 only setting is `GATEWAY_URL`:
 
 ```bash
-oc apply -k deploy/portal                       # alongside a stack in the same namespace
-oc set env deploy/hcsr-portal GATEWAY_URL=https://<some-other-gateway>   # or point it anywhere
-podman run -p 8088:8080 -e GATEWAY_URL=http://host.containers.internal:8080 localhost/hcsr-portal:local
+kubectl apply -k deploy/portal -n <ns>                                      # alongside a stack in the same namespace
+kubectl set env -n <ns> deploy/hcsr-portal GATEWAY_URL=https://<some-other-gateway>   # or point it anywhere
+podman run -p 8088:8080 -e GATEWAY_URL=https://<any-gateway> ghcr.io/cnuland/hcsr-portal:main
 ```
 
 ---
 
-## OpenShift and GitOps
+## Kubernetes, OpenShift and GitOps
 
-### Kustomize
+### Layout
 
 ```
 deploy/
-├── base/                 the whole pattern, namespace-agnostic
-│   ├── classifiers.yaml    llm-d-sc ×2 (weights from the ModelCar via initContainer)
+├── base/                 the whole pattern, for ANY Kubernetes cluster (no namespace set)
+│   ├── classifiers.yaml    llm-d-sc ×2 (weights from the ModelCar image via initContainer)
 │   ├── models.yaml         three simulated vLLM servers
 │   ├── services.yaml       redaction, guardrail, saas-edge, policy (+3 zone Services)
-│   ├── gateway.yaml        Praxis + Route
+│   ├── gateway.yaml        Praxis
 │   ├── networkpolicy.yaml  the trust boundary, enforced
-│   ├── images.yaml         ImageStreams (lookupPolicy: local)
-│   ├── builds.yaml         BuildConfigs
-│   └── praxis/config.yaml  THE gateway config (shared with Podman)
+│   ├── praxis/config.yaml  THE gateway config (shared with Podman)
+│   └── kustomization.yaml  image pins (ghcr.io/cnuland/hcsr-*)
 ├── portal/               standalone portal (included by base)
-├── overlays/tmm/         sets namespace: user-cnuland
-└── argocd/               application.yaml (shared instance) · namespaced/ (own instance)
+├── overlays/openshift/   base + TLS Routes
+└── argocd/               kubernetes.yaml · openshift.yaml · namespaced/
 ```
 
-Deploy to any namespace:
+### Any Kubernetes cluster
 
 ```bash
-oc project my-namespace
-cp -r deploy/overlays/tmm deploy/overlays/mine && sed -i '' 's/user-cnuland/my-namespace/' deploy/overlays/mine/kustomization.yaml
-oc apply -k deploy/overlays/mine
-hack/openshift-build.sh        # builds all 8 images in-cluster (~6 min); works from an arm64 laptop
-hack/e2e.sh                    # TARGET=openshift hack/e2e.sh validates the live deployment
+kubectl create namespace hcsr
+kubectl apply -k deploy/base -n hcsr
+kubectl rollout status -n hcsr deploy/hcsr-praxis deploy/hcsr-policy deploy/hcsr-sc-sensitivity
+kubectl port-forward -n hcsr svc/hcsr-portal 8088:8080 &     # portal
+kubectl port-forward -n hcsr svc/hcsr-praxis 8080:8080 &     # gateway, for the CLI
+TARGET=kubernetes NAMESPACE=hcsr hack/e2e.sh                 # validate
 ```
 
-Nothing in `base/` names a cluster or a registry. Pods reference `hcsr-policy:latest`
-and resolve it through the namespace's ImageStream, and Routes take the cluster's
-default domain. llm-d-sc is built from upstream Git at the pinned commit
-`e660fff`. The others are binary builds, so the cluster doesn't need to reach this repo.
+No namespace is baked in: pass any one with `-n`. For an Ingress, point it at
+the `hcsr-portal` and `hcsr-praxis` Services (port 8080). The NetworkPolicies need
+a CNI that enforces them (most do; kind's default does too).
 
-### OpenShift GitOps (Argo CD)
-
-Pick one of two options. Either way, build the images once with
-`hack/openshift-build.sh`: Argo CD syncs the BuildConfigs and ImageStreams, but
-builds themselves are imperative. Image pushes are ignored for diffing. If you
-fork, change `repoURL`, and point `source.path` at your own overlay.
-
-**A. The cluster's shared instance** (needs rights in `openshift-gitops`):
+### OpenShift
 
 ```bash
-oc label namespace <ns> argocd.argoproj.io/managed-by=openshift-gitops
-oc apply -f deploy/argocd/application.yaml
+oc new-project hcsr
+oc apply -k deploy/overlays/openshift -n hcsr
+oc get route hcsr-portal -n hcsr -o jsonpath='https://{.spec.host}{"\n"}'
+TARGET=openshift NAMESPACE=hcsr hack/e2e.sh
 ```
 
-**B. A namespace-scoped instance** (only needs your own project). This is how the
-TMM deployment is reconciled; see [deploy/argocd/namespaced](deploy/argocd/namespaced/README.md):
+Everything runs under the default `restricted-v2` SCC. No extra privileges.
+
+### GitOps (Argo CD / Red Hat OpenShift GitOps)
+
+| Your Argo CD | Apply | Syncs |
+|---|---|---|
+| Upstream Argo CD in `argocd` | `kubectl apply -n argocd -f deploy/argocd/kubernetes.yaml` | `deploy/base` → namespace `hcsr` |
+| OpenShift GitOps (`openshift-gitops`) | `oc apply -f deploy/argocd/openshift.yaml` | `deploy/overlays/openshift` → namespace `hcsr` |
+| None you can use cluster-wide | [deploy/argocd/namespaced](deploy/argocd/namespaced/README.md) | your own instance, in your own namespace |
+
+All three auto-sync with prune and self-heal. If you fork, change `repoURL`. To pin
+a release, set `targetRevision` to a tag and the image tags in
+`deploy/base/kustomization.yaml` to match.
+
+### Your own images
 
 ```bash
-oc apply -f deploy/argocd/namespaced/argocd.yaml
-oc wait --for=jsonpath='{.status.phase}'=Available argocd/hcsr-gitops --timeout=300s
-oc apply -f deploy/argocd/namespaced/application.yaml
-oc get application hello-chris-semantic-redaction      # Synced / Healthy
+cd deploy/base
+kustomize edit set image hcsr-policy=quay.io/me/hcsr-policy:v1    # repeat per image, or edit images: directly
 ```
 
 ### What the NetworkPolicies enforce
 
-These are verified on the live TMM deployment with probes from inside the pods:
+These were verified on a live OpenShift deployment with probes from inside the pods:
 
 | Attempt | Result |
 |---|---|
@@ -219,7 +237,7 @@ These are verified on the live TMM deployment with probes from inside the pods:
 | policy / redaction / guardrail / classifiers / gateway → internet | **blocked** |
 | saas-edge → internet | allowed: the single exit |
 
-The policies select only this demo's pods, so it's safe in a shared namespace.
+The policies select only this pattern's pods, so it's safe in a shared namespace.
 
 ---
 
@@ -249,7 +267,7 @@ All prompts are **synthetic**. Names, numbers and records are invented.
 4. **S5, S6, S7: three different ways a request gets stopped.** Content (R2),
    a redactor blind spot (R1b), a classifier blind spot (R1).
 5. **Close on failure.** Stop the sensitivity classifier
-   (`podman stop hcsr-sc-sensitivity` or `oc scale deploy/hcsr-sc-sensitivity --replicas=0`)
+   (`podman stop hcsr-sc-sensitivity` or `kubectl scale -n hcsr deploy/hcsr-sc-sensitivity --replicas=0`)
    and rerun S3. It stays local. Both the gateway and the policy service fail closed.
 
 ---
@@ -324,7 +342,8 @@ by R3. Every occurrence of a detected value is redacted, including bare repeat m
 python3 -m venv .venv && .venv/bin/pip install -r services/policy/requirements.txt pytest
 .venv/bin/python -m pytest tests          # 41 unit tests: detection, missed PII, restore, rails, matrix
 hack/e2e.sh                               # live Podman stack
-TARGET=openshift hack/e2e.sh              # live OpenShift deployment
+TARGET=kubernetes NAMESPACE=hcsr hack/e2e.sh   # any cluster (port-forward)
+TARGET=openshift  NAMESPACE=hcsr hack/e2e.sh   # OpenShift (Routes)
 ```
 
 `hack/e2e.sh` runs every scenario through the gateway and asserts its outcome. On
@@ -359,8 +378,9 @@ stops the sensitivity classifier and confirms a REGULATED prompt stays local.
 services/   redaction · guardrail · policy · saas-edge · portal   (FastAPI, UBI9 Python 3.12)
 demo/       scenarios.json · hcsr (CLI)
 local/      up.sh · down.sh                                       (Podman)
-deploy/     base · portal · overlays/tmm · argocd · modelcar
-hack/       build-images · build-praxis · build-modelcar · fetch-models · openshift-build · e2e
+deploy/     base · portal · overlays/openshift · argocd · modelcar
+hack/       build-images · build-praxis · build-modelcar · fetch-models · e2e
+.github/    images.yml: multi-arch image builds to GHCR
 tests/      unit tests
 docs/       architecture.svg
 ```

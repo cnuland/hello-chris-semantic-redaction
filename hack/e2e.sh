@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # e2e.sh -- validate a running stack end to end. Works against Podman or OpenShift.
 #
-#   hack/e2e.sh                                   # Podman defaults (localhost)
-#   TARGET=openshift hack/e2e.sh                  # reads the Routes in the current project
+#   hack/e2e.sh                                       # Podman (local/up.sh)
+#   TARGET=kubernetes NAMESPACE=hcsr hack/e2e.sh      # any cluster, via port-forward
+#   TARGET=openshift  NAMESPACE=hcsr hack/e2e.sh      # via the Routes
 #
 # Checks:
 #   1. every scenario behaves as specified (demo/hcsr run --all --check)
@@ -17,16 +18,28 @@ pass=0; fail=0
 ok()  { echo "  PASS  $*"; pass=$((pass+1)); }
 bad() { echo "  FAIL  $*"; fail=$((fail+1)); }
 
-if [[ "$TARGET" == openshift ]]; then
-  GATEWAY="https://$(oc get route hcsr-gateway -o jsonpath='{.spec.host}')"
-  PORTAL="https://$(oc get route hcsr-portal -o jsonpath='{.spec.host}')"
-  down() { oc scale deploy/hcsr-sc-sensitivity --replicas=0 >/dev/null; oc wait --for=delete pod -l app.kubernetes.io/name=hcsr-sc-sensitivity --timeout=60s >/dev/null 2>&1 || true; }
-  up()   { oc scale deploy/hcsr-sc-sensitivity --replicas=1 >/dev/null; oc rollout status deploy/hcsr-sc-sensitivity --timeout=180s >/dev/null; }
-else
-  GATEWAY="${GATEWAY:-http://localhost:${GATEWAY_PORT:-8080}}"
-  PORTAL="${PORTAL:-http://localhost:${PORTAL_PORT:-8088}}"
+NS="${NAMESPACE:-hcsr}"
+case "$TARGET" in
+  openshift)   # reads the Routes from deploy/overlays/openshift
+    GATEWAY="https://$(oc get route hcsr-gateway -n "$NS" -o jsonpath='{.spec.host}')"
+    PORTAL="https://$(oc get route hcsr-portal -n "$NS" -o jsonpath='{.spec.host}')" ;;
+  kubernetes)  # any cluster: port-forward the two Services
+    kubectl port-forward -n "$NS" svc/hcsr-praxis 18080:8080 >/dev/null 2>&1 & PF1=$!
+    kubectl port-forward -n "$NS" svc/hcsr-portal 18088:8080 >/dev/null 2>&1 & PF2=$!
+    trap 'kill $PF1 $PF2 2>/dev/null || true' EXIT
+    for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:18088/healthz 2>/dev/null && break; sleep 1; done
+    GATEWAY=http://127.0.0.1:18080; PORTAL=http://127.0.0.1:18088 ;;
+  podman)
+    GATEWAY="${GATEWAY:-http://localhost:${GATEWAY_PORT:-8080}}"
+    PORTAL="${PORTAL:-http://localhost:${PORTAL_PORT:-8088}}" ;;
+  *) echo "TARGET must be podman, kubernetes or openshift" >&2; exit 2 ;;
+esac
+if [[ "$TARGET" == podman ]]; then
   down() { podman stop -t 1 hcsr-sc-sensitivity >/dev/null; }
   up()   { podman start hcsr-sc-sensitivity >/dev/null; for _ in $(seq 1 30); do podman logs hcsr-sc-sensitivity 2>&1 | tail -1 | grep -q READY && return; sleep 1; done; }
+else
+  down() { kubectl scale -n "$NS" deploy/hcsr-sc-sensitivity --replicas=0 >/dev/null; kubectl wait -n "$NS" --for=delete pod -l app.kubernetes.io/name=hcsr-sc-sensitivity --timeout=90s >/dev/null 2>&1 || true; }
+  up()   { kubectl scale -n "$NS" deploy/hcsr-sc-sensitivity --replicas=1 >/dev/null; kubectl rollout status -n "$NS" deploy/hcsr-sc-sensitivity --timeout=300s >/dev/null; }
 fi
 echo "gateway $GATEWAY"; echo "portal  $PORTAL"
 

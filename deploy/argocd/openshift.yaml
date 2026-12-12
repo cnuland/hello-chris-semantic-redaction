@@ -1,0 +1,22 @@
+# Red Hat OpenShift GitOps (the cluster's shared instance).
+#   oc apply -f deploy/argocd/openshift.yaml
+# The openshift-gitops instance needs permission to manage the target namespace.
+# With CreateNamespace it makes `hcsr`; to let it manage an existing project:
+#   oc label namespace <ns> argocd.argoproj.io/managed-by=openshift-gitops
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hello-chris-semantic-redaction
+  namespace: openshift-gitops
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/cnuland/hello-chris-semantic-redaction.git
+    targetRevision: main
+    path: deploy/overlays/openshift
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: hcsr
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true]

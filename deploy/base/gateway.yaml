@@ -1,4 +1,4 @@
-# Praxis gateway (with the llm_d_sc filter) and the portal, each with a Route.
+# Praxis gateway with the llm_d_sc filter. Exposure (Route / Ingress / port-forward) is per platform.
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: hcsr-praxis, labels: {app.kubernetes.io/name: hcsr-praxis, app.kubernetes.io/component: gateway}}
@@ -10,7 +10,7 @@ spec:
     spec:
       containers:
         - name: praxis
-          image: hcsr-praxis:latest
+          image: hcsr-praxis
           ports: [{name: http, containerPort: 8080}]
           # Admin stays on loopback (Praxis's secure default), so probe from inside.
           readinessProbe: {exec: {command: ["wget", "-qO-", "http://127.0.0.1:9901/ready"]}, periodSeconds: 5}
@@ -25,13 +25,3 @@ metadata: {name: hcsr-praxis}
 spec:
   selector: {app.kubernetes.io/name: hcsr-praxis}
   ports: [{name: http, port: 8080, targetPort: 8080}]
----
-apiVersion: route.openshift.io/v1
-kind: Route
-metadata:
-  name: hcsr-gateway
-  annotations: {haproxy.router.openshift.io/timeout: 180s}
-spec:
-  to: {kind: Service, name: hcsr-praxis}
-  port: {targetPort: http}
-  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}

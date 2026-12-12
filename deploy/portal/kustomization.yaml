@@ -1,9 +1,10 @@
-# Standalone portal. Point it at ANY instance of the stack:
+# Standalone portal. Its only setting is GATEWAY_URL, so it can front ANY
+# instance of the stack, in this cluster or elsewhere:
 #
-#   oc apply -k deploy/portal                                   # same namespace as the stack
-#   kustomize edit set ... / or patch hcsr-portal-config GATEWAY_URL for a remote gateway
+#   kubectl apply -k deploy/portal -n <ns>
+#   kubectl set env deploy/hcsr-portal -n <ns> GATEWAY_URL=https://<gateway>   # if not in-namespace
 #
-# It is also included by deploy/base, so a full deployment gets it automatically.
+# deploy/base includes it, so a full deployment gets it automatically.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources: [portal.yaml]
@@ -15,3 +16,5 @@ configMapGenerator:
   - name: hcsr-portal-config
     literals:
       - GATEWAY_URL=http://hcsr-praxis:8080
+images:
+  - {name: hcsr-portal, newName: ghcr.io/cnuland/hcsr-portal, newTag: main}
