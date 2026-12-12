@@ -1,0 +1,69 @@
+# Reproduce the pattern from the README on clean machines, the way another
+# team would: only the repo, the published images and the documented commands.
+name: e2e
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [images]
+    types: [completed]
+  workflow_dispatch: {}
+
+jobs:
+  podman:
+    name: Podman (local/up.sh, no Kubernetes)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: podman version --format '{{.Client.Version}}'
+      - name: local/up.sh
+        run: local/up.sh
+      - name: hack/e2e.sh
+        run: hack/e2e.sh
+      - name: CLI walkthrough (S3)
+        run: NO_COLOR=1 demo/hcsr run S3
+      - name: Logs on failure
+        if: failure()
+        run: for c in $(podman ps -a --filter label=io.hcsr.stack=local --format '{{.Names}}'); do echo "== $c"; podman logs --tail 40 "$c"; done
+
+  kubernetes:
+    name: Kubernetes (kind + Calico, kubectl apply -k deploy/base)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: hcsr
+          config: .github/kind-calico.yaml
+      - name: Calico (kind's default CNI doesn't enforce NetworkPolicy statefully)
+        run: |
+          kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/calico.yaml
+          kubectl -n kube-system rollout status ds/calico-node --timeout=300s
+          kubectl wait --for=condition=Ready node --all --timeout=180s
+      - name: Deploy
+        run: |
+          kubectl create namespace hcsr
+          kubectl apply -k deploy/base -n hcsr
+          for d in hcsr-praxis hcsr-policy hcsr-sc-sensitivity hcsr-sc-complexity hcsr-portal hcsr-redaction hcsr-guardrail hcsr-saas-edge; do
+            kubectl rollout status -n hcsr deploy/$d --timeout=600s
+          done
+      - name: hack/e2e.sh
+        run: TARGET=kubernetes NAMESPACE=hcsr hack/e2e.sh
+      - name: Standalone portal (deploy/portal into its own namespace)
+        run: |
+          kubectl create namespace portal-only
+          kubectl apply -k deploy/portal -n portal-only
+          kubectl set env -n portal-only deploy/hcsr-portal GATEWAY_URL=http://hcsr-praxis.hcsr.svc:8080
+          kubectl rollout status -n portal-only deploy/hcsr-portal --timeout=300s
+          kubectl port-forward -n portal-only svc/hcsr-portal 18099:8080 >/dev/null 2>&1 &
+          sleep 5
+          curl -fsS localhost:18099/api/run -H 'content-type: application/json' \
+            -d '{"prompt":"What is a normal resting heart rate for a healthy adult?"}' \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin)["decision"]["destination"]; print(d); assert d=="local-small"'
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide
+          for d in hcsr-praxis hcsr-policy hcsr-sc-sensitivity; do echo "== $d"; kubectl logs -n hcsr deploy/$d --tail=40 || true; done
