@@ -1,0 +1,97 @@
+# Build and publish every image the pattern needs, multi-arch (amd64 + arm64),
+# to GitHub Container Registry. Each architecture builds on a NATIVE runner:
+# emulating the two Rust builds under QEMU would take hours.
+#
+#   push to main  -> :main and :sha-<short>
+#   tag vX.Y.Z    -> :X.Y.Z (what the Kustomize base and local/up.sh pin)
+name: images
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+  LLM_D_SC_GIT: https://github.com/llm-d-incubation/llm-d-semantic-classifier.git
+  LLM_D_SC_REF: e660fff96a5c4a4f1c98e02e2220c4f29689fe25
+  PRAXIS_REF: v0.5.2
+  FILTER_REF: 5351429
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [redaction, guardrail, policy, saas-edge, portal, modelcar, llm-d-sc, praxis]
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare build context
+        id: ctx
+        run: |
+          set -euo pipefail
+          case "${{ matrix.image }}" in
+            redaction|guardrail|policy|saas-edge|portal)
+              echo "dir=." >> "$GITHUB_OUTPUT"
+              echo "file=services/${{ matrix.image }}/Containerfile" >> "$GITHUB_OUTPUT" ;;
+            modelcar)
+              ctx="$(STAGE_ONLY=1 hack/build-modelcar.sh)"
+              echo "dir=$ctx" >> "$GITHUB_OUTPUT"; echo "file=$ctx/Containerfile" >> "$GITHUB_OUTPUT" ;;
+            llm-d-sc)
+              git clone -q "$LLM_D_SC_GIT" "$RUNNER_TEMP/llm-d-sc"
+              git -C "$RUNNER_TEMP/llm-d-sc" checkout -q "$LLM_D_SC_REF"
+              echo "dir=$RUNNER_TEMP/llm-d-sc" >> "$GITHUB_OUTPUT"; echo "file=$RUNNER_TEMP/llm-d-sc/Containerfile" >> "$GITHUB_OUTPUT" ;;
+            praxis)
+              git clone -q --depth 1 --branch "$PRAXIS_REF" https://github.com/praxis-proxy/praxis.git "$RUNNER_TEMP/praxis"
+              git clone -q https://github.com/cnuland/llm-d-sc-praxis-filter.git "$RUNNER_TEMP/filter"
+              git -C "$RUNNER_TEMP/filter" checkout -q "$FILTER_REF"
+              ctx="$(STAGE_ONLY=1 PRAXIS_ROOT=$RUNNER_TEMP/praxis FILTER_REPO=$RUNNER_TEMP/filter CTX=$RUNNER_TEMP/praxis-ctx hack/build-praxis.sh)"
+              echo "dir=$ctx" >> "$GITHUB_OUTPUT"; echo "file=$ctx/Containerfile.praxis" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+
+      - name: Build and push (single arch, by tag)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ steps.ctx.outputs.dir }}
+          file: ${{ steps.ctx.outputs.file }}
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          provenance: false
+          tags: ${{ env.REGISTRY }}/hcsr-${{ matrix.image }}:sha-${{ github.sha }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.title=hcsr-${{ matrix.image }}
+
+  manifest:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        image: [redaction, guardrail, policy, saas-edge, portal, modelcar, llm-d-sc, praxis]
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+      - name: Multi-arch manifest
+        run: |
+          set -euo pipefail
+          img="$REGISTRY/hcsr-${{ matrix.image }}"
+          src="$img:sha-${GITHUB_SHA}"
+          tags=(-t "$img:sha-${GITHUB_SHA::7}")
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tags+=(-t "$img:${GITHUB_REF_NAME#v}"); else tags+=(-t "$img:main"); fi
+          docker buildx imagetools create "${tags[@]}" "$src-amd64" "$src-arm64"
+          docker buildx imagetools inspect "$img:sha-${GITHUB_SHA::7}" | head -12

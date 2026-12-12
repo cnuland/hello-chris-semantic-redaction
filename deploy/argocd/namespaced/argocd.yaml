@@ -11,7 +11,9 @@ spec:
   server:
     route: {enabled: true, tls: {termination: reencrypt}}
   controller:
-    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+    # The controller caches EVERY resource in the namespace, not just this app's.
+    # In a busy shared project 1Gi was OOM-killed mid-sync; 3Gi is comfortable.
+    resources: {requests: {cpu: 200m, memory: 768Mi}, limits: {memory: 3Gi}}
   repo:
     resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
   redis:
