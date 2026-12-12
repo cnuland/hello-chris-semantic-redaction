@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# e2e.sh -- validate a running stack end to end. Works against Podman or OpenShift.
+#
+#   hack/e2e.sh                                   # Podman defaults (localhost)
+#   TARGET=openshift hack/e2e.sh                  # reads the Routes in the current project
+#
+# Checks:
+#   1. every scenario behaves as specified (demo/hcsr run --all --check)
+#   2. the portal serves its page and runs a request through the gateway
+#   3. FAIL-CLOSED: with the sensitivity classifier down, a REGULATED prompt
+#      stays inside the cluster (then the classifier is restored)
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TARGET="${TARGET:-podman}"
+PY="${PYTHON:-python3}"
+pass=0; fail=0
+ok()  { echo "  PASS  $*"; pass=$((pass+1)); }
+bad() { echo "  FAIL  $*"; fail=$((fail+1)); }
+
+if [[ "$TARGET" == openshift ]]; then
+  GATEWAY="https://$(oc get route hcsr-gateway -o jsonpath='{.spec.host}')"
+  PORTAL="https://$(oc get route hcsr-portal -o jsonpath='{.spec.host}')"
+  down() { oc scale deploy/hcsr-sc-sensitivity --replicas=0 >/dev/null; oc wait --for=delete pod -l app.kubernetes.io/name=hcsr-sc-sensitivity --timeout=60s >/dev/null 2>&1 || true; }
+  up()   { oc scale deploy/hcsr-sc-sensitivity --replicas=1 >/dev/null; oc rollout status deploy/hcsr-sc-sensitivity --timeout=180s >/dev/null; }
+else
+  GATEWAY="${GATEWAY:-http://localhost:${GATEWAY_PORT:-8080}}"
+  PORTAL="${PORTAL:-http://localhost:${PORTAL_PORT:-8088}}"
+  down() { podman stop -t 1 hcsr-sc-sensitivity >/dev/null; }
+  up()   { podman start hcsr-sc-sensitivity >/dev/null; for _ in $(seq 1 30); do podman logs hcsr-sc-sensitivity 2>&1 | tail -1 | grep -q READY && return; sleep 1; done; }
+fi
+echo "gateway $GATEWAY"; echo "portal  $PORTAL"
+
+echo; echo "[1] scenarios through the gateway"
+if HCSR_GATEWAY="$GATEWAY" "$PY" "$ROOT/demo/hcsr" run --all --check; then ok "all scenarios"; else bad "scenario expectations"; fi
+
+echo; echo "[2] portal"
+if curl -fsS "$PORTAL/" | grep -q "Semantic Redaction"; then ok "portal page"; else bad "portal page"; fi
+n=$(curl -fsS "$PORTAL/api/scenarios" | "$PY" -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null || echo 0)
+[[ "$n" -ge 7 ]] && ok "portal scenarios ($n)" || bad "portal scenarios ($n)"
+d=$(curl -fsS "$PORTAL/api/run" -H 'content-type: application/json' \
+      -d '{"prompt":"What is a normal resting heart rate for a healthy adult?"}' \
+    | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["decision"]["destination"])' 2>/dev/null || echo error)
+[[ "$d" == local-small ]] && ok "portal → gateway round trip ($d)" || bad "portal → gateway round trip ($d)"
+
+echo; echo "[3] fail-closed with the sensitivity classifier down"
+down
+PROMPT=$("$PY" -c 'import json;print(json.dumps({"model":"auto","messages":[{"role":"user","content":[s for s in json.load(open("'"$ROOT"'/demo/scenarios.json")) if s["id"]=="S3"][0]["prompt"]}]}))')
+out=$(curl -sS -m 60 "$GATEWAY/v1/chat/completions" -H 'content-type: application/json' -d "$PROMPT" \
+      | "$PY" -c 'import json,sys; r=json.load(sys.stdin)["exchange"]; print(r["boundary"]["crossed"], r["decision"]["destination"])' 2>/dev/null || echo "error")
+up
+[[ "$out" == "False local-"* ]] && ok "classifier down → stayed local ($out)" || bad "classifier down → $out"
+
+echo; echo "$pass passed, $fail failed"
+[[ $fail -eq 0 ]]

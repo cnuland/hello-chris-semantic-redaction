@@ -1,0 +1,14 @@
+# Build from the REPO ROOT: podman build -f services/portal/Containerfile .
+#
+# Self-contained: the scenario catalogue is baked in, and the only runtime
+# configuration is GATEWAY_URL (+ POLICY_URL for the matrix view), so the
+# portal deploys on its own against any instance of the stack.
+FROM registry.access.redhat.com/ubi9/python-312:latest
+WORKDIR /opt/app-root/src
+COPY services/portal/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY services/portal/app.py ./
+COPY services/portal/static ./static
+COPY demo/scenarios.json ./scenarios.json
+EXPOSE 8080
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8080"]

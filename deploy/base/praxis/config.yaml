@@ -1,0 +1,100 @@
+# Praxis gateway -- the SENSITIVITY decision.
+#
+# ONE file, used verbatim by both deployments:
+#   * Podman (local/up.sh) mounts it; container network aliases match the names below.
+#   * OpenShift (deploy/base) loads it via configMapGenerator; Services carry the same names.
+#
+#   client ─POST /v1/chat/completions─▶ praxis :8080
+#        request_id ─▶ llm_d_sc ──h2c──▶ hcsr-sc-sensitivity:50051  (llm-d-sc, sensitivity taxonomy)
+#                         │ label ─▶ cluster
+#        load_balancer ───┼──▶ local          hcsr-policy-local:8080          nothing leaves
+#                         ├──▶ redact-egress  hcsr-policy-redact-egress:8081  may leave pseudonymized
+#                         └──▶ direct-egress  hcsr-policy-direct-egress:8082  may leave as-is
+#
+# The three clusters are three PORTS on the policy service, so this gateway's
+# choice is physical: the policy service reads the zone from the socket the
+# request arrived on, and treats it as a cap it can only tighten.
+#
+# The COST decision is deliberately not made here. One llm_d_sc instance serves
+# one signal, and only one cluster-selecting filter may precede a load_balancer
+# (check_conflicting_cluster_selectors), so the gateway owns the compliance axis
+# and the policy service asks llm-d-sc for complexity inside the zone.
+
+# Admin (/healthy, /ready, /metrics) stays on LOOPBACK, which is Praxis's
+# secure default. Probes run inside the container (exec wget against
+# 127.0.0.1), so nothing outside the pod can reach the admin API.
+admin:
+  address: "127.0.0.1:9901"
+
+listeners:
+  - name: gateway
+    address: "0.0.0.0:8080"
+    filter_chains:
+      - main
+
+filter_chains:
+  - name: main
+    filters:
+      - filter: request_id
+
+      - filter: llm_d_sc
+        endpoint: "hcsr-sc-sensitivity:50051"
+        # Asserted, not omitted: if someone points this at the complexity
+        # classifier by mistake, llm-d-sc answers INVALID_ARGUMENT and the
+        # request fails CLOSED to `local` instead of routing on the wrong axis.
+        signal: sensitivity
+
+        # FAIL CLOSED. The usual llm-d-sc posture is fail-open to a general
+        # pool because an outage should cost quality, not availability. Here
+        # the default is the most restrictive zone: an unclassified prompt
+        # stays inside the trust boundary.
+        default_cluster: local
+        routes:
+          - label: PUBLIC
+            cluster: direct-egress
+          - label: INTERNAL
+            cluster: redact-egress
+          - label: CONFIDENTIAL
+            cluster: redact-egress
+          - label: REGULATED
+            cluster: redact-egress
+          - label: NEVER_EGRESS
+            cluster: local
+
+        timeout_ms: 2000          # CPU classifier, cold first call; generous for a demo
+        connect_timeout_ms: 2000
+        min_score: 0.0
+        max_prompt_chars: 4096
+        max_body_bytes: 1048576
+        on_unavailable: default_cluster
+        on_resource_exhausted: default_cluster
+        status_on_reject: 503
+        # x-llm-d-sc-{label,score,classifier,taxonomy-revision,status} go to
+        # the policy service, which records them in the exchange.
+        emit_headers: true
+
+      - filter: load_balancer
+        clusters:
+          - name: local
+            load_balancer_strategy: round_robin
+            connection_timeout_ms: 2000
+            read_timeout_ms: 120000
+            endpoints: ["hcsr-policy-local:8080"]
+          - name: redact-egress
+            load_balancer_strategy: round_robin
+            connection_timeout_ms: 2000
+            read_timeout_ms: 120000
+            endpoints: ["hcsr-policy-redact-egress:8081"]
+          - name: direct-egress
+            load_balancer_strategy: round_robin
+            connection_timeout_ms: 2000
+            read_timeout_ms: 120000
+            endpoints: ["hcsr-policy-direct-egress:8082"]
+
+body_limits:
+  max_request_bytes: 2097152
+
+runtime:
+  threads: 2
+
+shutdown_timeout_secs: 5

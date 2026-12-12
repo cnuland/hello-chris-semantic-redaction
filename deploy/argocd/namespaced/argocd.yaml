@@ -1,0 +1,18 @@
+# A namespace-scoped Argo CD instance, managed by the OpenShift GitOps operator.
+#
+# For when you can't create Applications in openshift-gitops (a shared cluster,
+# a user project). The instance manages only its own namespace, which is all
+# this pattern needs. It's small: one each of server, repo-server, controller, redis.
+apiVersion: argoproj.io/v1beta1
+kind: ArgoCD
+metadata:
+  name: hcsr-gitops
+spec:
+  server:
+    route: {enabled: true, tls: {termination: reencrypt}}
+  controller:
+    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+  repo:
+    resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+  redis:
+    resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}

@@ -1,0 +1,15 @@
+# Build from the REPO ROOT: podman build -f services/saas-edge/Containerfile .
+# saas-edge service.
+#
+# UBI9 python-312 runs as uid 1001 and OpenShift assigns an arbitrary UID in
+# group 0 at runtime. /opt/app-root/src is group-0 writable in this base image,
+# so the arbitrary-UID user can read everything we copy there. Inventing a
+# root-owned /app instead is the usual way this breaks on OpenShift and not on
+# a laptop.
+FROM registry.access.redhat.com/ubi9/python-312:latest
+WORKDIR /opt/app-root/src
+COPY services/saas-edge/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY services/saas-edge/*.py ./
+EXPOSE 8080
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8080"]

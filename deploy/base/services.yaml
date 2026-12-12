@@ -1,0 +1,131 @@
+# The pattern's own services: redaction, guardrail, policy, external edge.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: hcsr-redaction, labels: {app.kubernetes.io/name: hcsr-redaction, app.kubernetes.io/component: redaction}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: hcsr-redaction}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: hcsr-redaction, app.kubernetes.io/component: redaction}}
+    spec:
+      containers:
+        - name: redaction
+          image: hcsr-redaction:latest
+          env:
+            - {name: MAPPING_TTL_SECONDS, value: "900"}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 20, periodSeconds: 20}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: "1", memory: 512Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: hcsr-redaction}
+spec:
+  selector: {app.kubernetes.io/name: hcsr-redaction}
+  ports: [{name: http, port: 8080, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: hcsr-guardrail, labels: {app.kubernetes.io/name: hcsr-guardrail, app.kubernetes.io/component: guardrail}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: hcsr-guardrail}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: hcsr-guardrail, app.kubernetes.io/component: guardrail}}
+    spec:
+      containers:
+        - name: guardrail
+          image: hcsr-guardrail:latest
+          env: []
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 20, periodSeconds: 20}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: "1", memory: 512Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: hcsr-guardrail}
+spec:
+  selector: {app.kubernetes.io/name: hcsr-guardrail}
+  ports: [{name: http, port: 8080, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: hcsr-saas-edge, labels: {app.kubernetes.io/name: hcsr-saas-edge, app.kubernetes.io/component: saas-edge}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: hcsr-saas-edge}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: hcsr-saas-edge, app.kubernetes.io/component: saas-edge}}
+    spec:
+      containers:
+        - name: saas-edge
+          image: hcsr-saas-edge:latest
+          env:
+            - {name: UPSTREAM_BASE_URL, value: "http://hcsr-sim-external:8000"}
+            - {name: UPSTREAM_MODEL, value: "frontier-sim"}
+            - {name: EDGE_LABEL, value: "external SaaS model (simulated vLLM, echo mode)"}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 20, periodSeconds: 20}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: "1", memory: 512Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: hcsr-saas-edge}
+spec:
+  selector: {app.kubernetes.io/name: hcsr-saas-edge}
+  ports: [{name: http, port: 8080, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: hcsr-policy, labels: {app.kubernetes.io/name: hcsr-policy, app.kubernetes.io/component: policy}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: hcsr-policy}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: hcsr-policy, app.kubernetes.io/component: policy}}
+    spec:
+      containers:
+        - name: policy
+          image: hcsr-policy:latest
+          env:
+            - {name: LLM_D_SC_COST_ADDR, value: "hcsr-sc-complexity:50051"}
+            - {name: LLM_D_SC_SENSITIVITY_ADDR, value: "hcsr-sc-sensitivity:50051"}
+            - {name: REDACTION_URL, value: "http://hcsr-redaction:8080"}
+            - {name: GUARDRAIL_URL, value: "http://hcsr-guardrail:8080"}
+            - {name: EXTERNAL_URL, value: "http://hcsr-saas-edge:8080"}
+            - {name: LOCAL_SMALL_URL, value: "http://hcsr-sim-local-small:8000"}
+            - {name: LOCAL_SMALL_MODEL, value: "granite-3.3-2b-instruct"}
+            - {name: LOCAL_LARGE_URL, value: "http://hcsr-sim-local-large:8000"}
+            - {name: LOCAL_LARGE_MODEL, value: "granite-3.3-8b-instruct"}
+            - {name: PORT_STANDALONE, value: "0"}
+          ports: [{name: local, containerPort: 8080}, {name: redact-egress, containerPort: 8081}, {name: direct-egress, containerPort: 8082}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 20, periodSeconds: 20}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: "1", memory: 512Mi}}
+---
+# One Service per Praxis cluster. The gateway's choice of cluster is the
+# choice of port, which the policy service reads as a zone cap.
+apiVersion: v1
+kind: Service
+metadata: {name: hcsr-policy-local}
+spec:
+  selector: {app.kubernetes.io/name: hcsr-policy}
+  ports: [{name: http, port: 8080, targetPort: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: hcsr-policy-redact-egress}
+spec:
+  selector: {app.kubernetes.io/name: hcsr-policy}
+  ports: [{name: http, port: 8081, targetPort: 8081}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: hcsr-policy-direct-egress}
+spec:
+  selector: {app.kubernetes.io/name: hcsr-policy}
+  ports: [{name: http, port: 8082, targetPort: 8082}]

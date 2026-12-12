@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""hcsr -- run the semantic-redaction demo from a terminal.
+
+    demo/hcsr list                      the healthcare scenarios
+    demo/hcsr run S3                    one scenario, fully explained
+    demo/hcsr run --all                 every scenario, in order
+    demo/hcsr run --all --check         ...and assert each one's expected outcome
+    demo/hcsr ask "free text prompt"    anything you like
+    demo/hcsr matrix                    the sensitivity x cost routing matrix
+
+Every request goes through the Praxis gateway (default http://localhost:8080,
+override with --gateway or HCSR_GATEWAY), exactly as the portal's do.
+Standard library only: no pip install needed.
+"""
+from __future__ import annotations
+
+import argparse, json, os, re, sys, textwrap, urllib.error, urllib.request, uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCENARIOS = json.loads((ROOT / "demo" / "scenarios.json").read_text())
+
+TTY = sys.stdout.isatty() and not os.getenv("NO_COLOR")
+def c(code: str, s: str) -> str: return f"\033[{code}m{s}\033[0m" if TTY else s
+B, DIM, RED, GRN, BLU, YEL = (lambda s: c("1", s)), (lambda s: c("2", s)), (lambda s: c("31", s)), (lambda s: c("32", s)), (lambda s: c("34", s)), (lambda s: c("33", s))
+PATH_COLOR = {"local": GRN, "redacted": BLU, "direct": YEL, "blocked": RED}
+PH = re.compile(r"<[A-Z][A-Z0-9_]*?_\d+>")
+W = 100
+
+
+def outcome(r: dict) -> str:
+    if r.get("blocked"): return "blocked"
+    return {"external-redacted": "redacted", "external-direct": "direct"}.get(r["decision"]["destination"], "local")
+
+
+def call(gateway: str, prompt: str) -> dict:
+    req = urllib.request.Request(
+        f"{gateway.rstrip('/')}/v1/chat/completions",
+        data=json.dumps({"model": "auto", "messages": [{"role": "user", "content": prompt}]}).encode(),
+        headers={"content-type": "application/json", "x-request-id": uuid.uuid4().hex[:12]},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            body = json.loads(resp.read())
+    except urllib.error.URLError as e:
+        sys.exit(f"cannot reach the gateway at {gateway}: {e}\n  local:     local/up.sh\n  openshift: export HCSR_GATEWAY=https://$(oc get route hcsr-gateway -o jsonpath='{{.spec.host}}')")
+    if "exchange" not in body:
+        sys.exit(f"{gateway} answered without an exchange record -- is it the Praxis gateway of this demo?")
+    return body["exchange"]
+
+
+def box(title: str) -> None:
+    print("\n" + B(f"── {title} " + "─" * max(0, W - len(title) - 4)))
+
+
+def wrap(text: str, indent: str = "  ", hl=None) -> None:
+    for para in text.split("\n"):
+        lines = textwrap.wrap(para, W - len(indent)) or [""]
+        for line in lines:
+            print(indent + (hl(line) if hl else line))
+
+
+def hl_ph(line: str) -> str: return PH.sub(lambda m: BLU(B(m.group(0))), line)
+
+
+def render(r: dict, scenario: dict | None) -> None:
+    o = outcome(r); col = PATH_COLOR[o]; d = r["decision"]; s = r["classification"]["sensitivity"]; k = r["classification"]["cost"]
+    print("\n" + "═" * W)
+    head = f"{scenario['id']}  {scenario['title']}" if scenario else "ad-hoc prompt"
+    print(B(head)); print(col(B(f"  ▶ {o.upper()}")) + f"  →  {d['destination']}   {DIM(str(r.get('elapsed_ms')) + ' ms · ' + r['request_id'])}")
+    if scenario: wrap(scenario["shows"], hl=DIM)
+
+    box("1 · classify (llm-d-sc)")
+    print(f"  sensitivity  {B(s['label']):<24} score {s['score']:.3f}   {DIM(s['source'])}")
+    print(f"  cost         {B(k['label']):<24} score {k['score']:.3f}   {DIM(k['source'])}")
+
+    box("2 · decide (sensitivity × cost)")
+    g = r.get("gateway") or {}
+    if g.get("zone_from_port"): print(f"  gateway zone   {B(g['zone_from_port'])}  {DIM('(Praxis cluster → policy port ' + str(g['port']) + '; a cap that can only tighten)')}")
+    print(f"  destination    {col(B(d['destination']))}")
+    wrap("why: " + d["rationale"])
+
+    box("3 · redact")
+    print(DIM("  you wrote:")); wrap(r["prompt_raw"], "    ")
+    if not d["crosses_boundary"]:
+        print(DIM("  sent across the boundary:")); print(GRN("    nothing. Served inside the cluster with the identifiers intact."))
+    else:
+        red = r.get("redaction") or {}
+        label = "prepared for egress (then stopped):" if r.get("blocked") else "sent across the boundary:"
+        print(DIM("  " + label)); wrap(r.get("prompt_at_boundary", ""), "    ", hl_ph)
+        if red.get("mapping_id"):
+            print(DIM(f"    {red['entity_count']} mentions → {len(red['placeholders'])} placeholders ({', '.join(red['entity_types'])}); mapping stays in-cluster"))
+        else:
+            print(DIM("    direct path: not redacted"))
+
+    box("4 · guardrail")
+    eg = (r.get("guardrail") or {}).get("egress")
+    if not eg:
+        print(DIM("  not invoked. Nothing approached the boundary."))
+    else:
+        verdict = {"BLOCK": RED(B("BLOCKED")), "FLAG": YEL("ALLOWED with flags"), "ALLOW": GRN("PASSED")}[eg["action"]]
+        print(f"  egress check: {verdict}")
+        for f in eg["findings"]:
+            tag = {"BLOCK": RED, "FLAG": YEL}.get(f["action"], GRN)(f"{f['action']:<5}")
+            print(f"    {tag} {f['rail']:<24} {f['reason']}  {DIM('[' + ', '.join(f['evidence']) + ']')}")
+        if not eg["findings"]:
+            print(DIM("    R1 residual identifiers · R1b high-recall sweep · R2 prohibited categories · R3 quasi-identifiers · R4 credentials: all clear"))
+        rs = r["guardrail"].get("response")
+        if rs: print(f"  response check: {rs['action']}" + "".join(f"\n    {x['rail']}: {x['reason']}" for x in rs["findings"]))
+
+    if r.get("external"):
+        box("5 · across the boundary: the external model's receipt")
+        x = r["external"]; print(DIM(f"  {x['label']} · {x.get('model')} · mode {x['mode']}"))
+        wrap(x["prompt_as_received"], "    ", hl_ph)
+
+    box("6 · answer" + (" (restored inside the cluster)" if r.get("restoration") else ""))
+    ans = r["answer"]
+    if r.get("restoration"):
+        mk = r["restoration"]["inline_marker"]
+        hl = lambda line: line.replace(mk, BLU(mk))
+        wrap(ans, "  ", hl)
+    else:
+        wrap(ans, "  ", RED if r.get("blocked") else None)
+
+
+EXPECT_KEYS = {
+    "destination": lambda r: r["decision"]["destination"],
+    "crosses_boundary": lambda r: r["boundary"]["crossed"],
+    "blocked": lambda r: bool(r.get("blocked")),
+    "sensitivity": lambda r: r["classification"]["sensitivity"]["label"],
+    "cost": lambda r: r["classification"]["cost"]["label"],
+    "rail": lambda r: next((f["rail"] for f in (r.get("guardrail", {}).get("egress") or {}).get("findings", []) if f["action"] == "BLOCK" and f["rail"] == r.get("_want_rail")), None),
+}
+
+
+def check(r: dict, s: dict) -> list[str]:
+    fails = []
+    r["_want_rail"] = s["expect"].get("rail")
+    for key, want in s["expect"].items():
+        got = EXPECT_KEYS[key](r)
+        if got != want: fails.append(f"{key}: expected {want!r}, got {got!r}")
+    if s["expect"].get("destination") == "external-redacted" and not s["expect"].get("blocked"):
+        # The pattern's core promises, asserted on every redacted run.
+        rec = r.get("restoration") or {}
+        recv = r["external"]["prompt_as_received"]
+        for item in rec.get("restored", []):
+            if item["value"] in recv: fails.append(f"value of {item['placeholder']} reached the external model")
+        if r["restoration"]["inline_marker"] not in r["answer"]: fails.append("restored answer lacks the inline marker")
+        if "PRIVACY NOTE" not in r["answer"]: fails.append("restored answer lacks the disclosure footer")
+    return fails
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="hcsr", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--gateway", default=os.getenv("HCSR_GATEWAY", "http://localhost:8080"))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list")
+    sub.add_parser("matrix")
+    pr = sub.add_parser("run"); pr.add_argument("ids", nargs="*"); pr.add_argument("--all", action="store_true")
+    pr.add_argument("--check", action="store_true", help="assert expected outcomes; non-zero exit on mismatch")
+    pr.add_argument("--json", action="store_true", help="print raw exchange records")
+    pa = sub.add_parser("ask"); pa.add_argument("prompt"); pa.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+
+    if a.cmd == "list":
+        for s in SCENARIOS:
+            col = PATH_COLOR.get({"external-redacted": "redacted", "external-direct": "direct"}.get(s["path"], s["path"]), str)
+            print(f"  {B(s['id'])}  {col(s['path']):<28} {s['title']}")
+        return 0
+    if a.cmd == "matrix":
+        sys.path.insert(0, str(ROOT / "services" / "policy"))
+        from matrix import COST_TIERS, render_matrix
+        cells = render_matrix()
+        print(f"{'':14}" + "".join(f"{t:<20}" for t in COST_TIERS))
+        for i in range(0, len(cells), len(COST_TIERS)):
+            row = cells[i:i + len(COST_TIERS)]
+            print(f"{row[0]['sensitivity']:<14}" + "".join(f"{x['destination']:<20}" for x in row))
+        return 0
+    if a.cmd == "ask":
+        r = call(a.gateway, a.prompt)
+        print(json.dumps(r, indent=2)) if a.json else render(r, None)
+        return 0
+
+    chosen = SCENARIOS if a.all or not a.ids else [s for s in SCENARIOS if s["id"].upper() in {i.upper() for i in a.ids}]
+    if not chosen: sys.exit(f"no such scenario; try: {' '.join(s['id'] for s in SCENARIOS)}")
+    failures = 0
+    for s in chosen:
+        r = call(a.gateway, s["prompt"])
+        if a.json: print(json.dumps(r, indent=2))
+        elif not a.check: render(r, s)
+        if a.check:
+            fails = check(r, s)
+            print(f"  {GRN('PASS') if not fails else RED('FAIL')}  {s['id']}  {outcome(r):<9} {r['decision']['destination']:<18} {s['title']}")
+            for f in fails: print(f"        {RED(f)}")
+            failures += bool(fails)
+    if a.check: print(f"\n  {len(chosen) - failures}/{len(chosen)} scenarios behaved as specified")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

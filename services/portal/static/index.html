@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semantic Redaction · Healthcare demo</title>
+<link rel="stylesheet" href="/static/portal.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>Semantic Redaction <span class="sub">healthcare PHI · llm-d-sc + Praxis</span></h1>
+    <p class="lede">Every request is classified on two dimensions. <b>Sensitivity</b> decides what it is <i>allowed</i> to do; <b>cost</b> decides what it is <i>worth</i> doing.</p>
+  </div>
+  <div class="legend">
+    <span class="chip local">local</span>
+    <span class="chip redacted">external · redacted</span>
+    <span class="chip direct">external · direct</span>
+    <span class="chip blocked">blocked</span>
+  </div>
+</header>
+
+<main>
+  <aside>
+    <h2>Scenarios</h2>
+    <div id="scenarios"></div>
+    <h2>Your own prompt</h2>
+    <textarea id="prompt" rows="7" placeholder="Paste a clinical note or question…"></textarea>
+    <button id="run">Run through the stack</button>
+    <p class="hint">Every run goes through the real gateway. Nothing here is precomputed.</p>
+  </aside>
+
+  <section id="out">
+    <div id="flow" class="card">
+      <svg id="flowsvg" viewBox="0 0 980 210" role="img" aria-label="Request path"></svg>
+    </div>
+    <div id="empty" class="card empty">Pick a scenario on the left. S3 shows the full redact → cross → restore path.</div>
+    <div id="result" hidden>
+      <div class="card" id="explain"></div>
+      <div class="grid2">
+        <div class="card"><h3><span class="n">1</span>Classify <small>llm-d-sc</small></h3><div id="classify"></div></div>
+        <div class="card"><h3><span class="n">2</span>Decide <small>sensitivity × cost</small></h3><div id="matrix"></div></div>
+      </div>
+      <div class="card"><h3><span class="n">3</span>Redact <small>what left vs. what you wrote</small></h3><div id="redact"></div></div>
+      <div class="card"><h3><span class="n">4</span>Guardrail <small>independent check at the trust boundary</small></h3><div id="guard"></div></div>
+      <div class="card"><h3><span class="n">5</span>Across the boundary <small>the external model's receipt</small></h3><div id="external"></div></div>
+      <div class="card"><h3><span class="n">6</span>Returned answer <small>restored inside the cluster</small></h3><div id="answer"></div></div>
+      <details class="card"><summary>Raw exchange record (JSON)</summary><pre id="raw"></pre></details>
+    </div>
+  </section>
+</main>
+<script src="/static/portal.js"></script>
+</body>
+</html>

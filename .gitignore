@@ -1,0 +1,10 @@
+.venv/
+artifacts/
+__pycache__/
+*_pb2.py
+*_pb2_grpc.py
+.build-*.log
+.env
+.envrc
+.direnv/
+models/

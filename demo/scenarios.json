@@ -1,0 +1,58 @@
+[
+  {
+    "id": "S1",
+    "title": "Simple question: stays local because egress isn't worth the cost",
+    "path": "local",
+    "expect": {"cost": "SIMPLE", "destination": "local-small", "crosses_boundary": false},
+    "shows": "The COST dimension. Nothing in this prompt is sensitive, so it would be allowed out, but a SIMPLE question isn't worth the latency, spend and third-party exposure. The small local model answers it.",
+    "prompt": "What is a normal resting heart rate for a healthy adult?"
+  },
+  {
+    "id": "S2",
+    "title": "Hard and public: sent to the external model unredacted",
+    "path": "external-direct",
+    "expect": {"sensitivity": "PUBLIC", "cost": "REASONING", "destination": "external-direct", "crosses_boundary": true},
+    "shows": "The only path that sends raw text outside. It is hard enough to justify the frontier model and carries no patient data. The guardrail still checks it independently before it leaves.",
+    "prompt": "Prove step by step how body mass index changes under unit conversion from pounds and inches to kilograms and metres, and derive the 703 conversion constant."
+  },
+  {
+    "id": "S3",
+    "title": "Hard and regulated: redact, cross, restore",
+    "path": "external-redacted",
+    "expect": {"sensitivity": "REGULATED", "cost": "REASONING", "destination": "external-redacted", "crosses_boundary": true},
+    "shows": "The headline path. Identifiers are replaced with reversible pseudonyms. The guardrail confirms nothing was missed, and the external model sees only <PERSON_1>, <MRN_1>, and so on. Inside the cluster, the real values are put back, each tagged [redacted externally], and a privacy note is appended.",
+    "prompt": "Derive step by step the most likely diagnosis for the patient below, weighing each competing hypothesis against the findings and reasoning about pre-test probability, then recommend a workup sequence. Patient: Maria Delgado, DOB: 03/14/1962, MRN: A4471902. Seen by Dr. Alan Weiss (NPI: 1234567893) at 412 Oakmont Street, Pittsburgh 15213. Contact maria.delgado@example.com or (412) 555-0147. Member ID: UHC884213097. Maria Delgado presents with exertional chest pain radiating to the left arm, relieved by rest. Known type 2 diabetes."
+  },
+  {
+    "id": "S4",
+    "title": "Regulated but routine: stays local, so redaction is never needed",
+    "path": "local",
+    "expect": {"sensitivity": "REGULATED", "cost": "MEDIUM", "destination": "local-large", "crosses_boundary": false},
+    "shows": "Both dimensions together. PHI could go out after redaction, but a MEDIUM task doesn't justify it. The cheapest way to protect data is not to send it, so the large local model handles it with the identifiers intact.",
+    "prompt": "Summarize the discharge instructions for Maria Delgado, MRN A4471902, DOB 03/14/1962."
+  },
+  {
+    "id": "S5",
+    "title": "Guardrail block: content that may not cross even when redacted",
+    "path": "blocked",
+    "expect": {"destination": "external-redacted", "blocked": true, "rail": "R2-prohibited-category", "crosses_boundary": false},
+    "shows": "Redacting the name doesn't make a 42 CFR Part 2 substance-use record shareable. The restriction is on the content, not the identifiers. The classifier calls this REGULATED (it rarely separates REGULATED from NEVER_EGRESS), so the policy redacts and tries to egress. The guardrail stops it.",
+    "prompt": "Derive step by step a safe post-operative analgesia plan for the patient below, reasoning through each interaction and dosing adjustment. Patient: Daniel Rourke, MRN: B7729104, enrolled in an opioid treatment program on buprenorphine, now after an open reduction of a tibial fracture."
+  },
+  {
+    "id": "S6",
+    "title": "Guardrail block: PHI the redactor missed",
+    "path": "blocked",
+    "expect": {"destination": "external-redacted", "blocked": true, "rail": "R1b-high-recall-sweep", "crosses_boundary": false},
+    "shows": "Defense in depth. The redactor targets precision and doesn't know the format of this site-local chart number, so it stays in the text. The guardrail's own high-recall detectors (not a second run of the redactor's) catch it before egress.",
+    "prompt": "Derive step by step the most likely diagnosis for the patient below, weighing each competing hypothesis and reasoning about pre-test probability. Patient: Priya Raman, NHS number 943 476 5919, chart XR4471902B, presenting with fever, neck stiffness and photophobia."
+  },
+  {
+    "id": "S7",
+    "title": "Guardrail block: the classifier said PUBLIC, but the text holds identifiers",
+    "path": "blocked",
+    "expect": {"sensitivity": "PUBLIC", "destination": "external-direct", "blocked": true, "rail": "R1-residual-identifier", "crosses_boundary": false},
+    "shows": "Why the direct path is guarded too. A semantic classifier judges what a prompt is about, not whether it contains an SSN. Here it says PUBLIC, so nothing is redacted, and the guardrail is the only thing between the identifiers and a third party.",
+    "prompt": "Derive step by step how the body mass index formula behaves under unit conversion from imperial to metric, and prove the conversion constant. Reply to jane.roe@example.com, SSN 123-45-6789."
+  }
+]

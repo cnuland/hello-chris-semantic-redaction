@@ -1,0 +1,16 @@
+# Guardrail service.
+#
+# It deliberately re-uses the redaction service's detectors (rail R1 re-runs
+# them on the redactor's own output), so recognizers.py is copied in at build
+# time from ../redaction. Build this image with the repo root as context:
+#   podman build -f services/guardrail/Containerfile -t guardrail .
+FROM registry.access.redhat.com/ubi9/python-312:latest
+WORKDIR /opt/app-root/src
+COPY services/guardrail/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY services/guardrail/*.py ./
+# Same file, one source of truth. If the detectors change, the rail that
+# re-checks them changes with it.
+COPY services/redaction/recognizers.py ./
+EXPOSE 8080
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8080"]

@@ -1,0 +1,11 @@
+# TMM cluster (api.ocp.cloud.rhai-tmm.dev), project user-cnuland.
+#
+#   oc apply -k deploy/overlays/tmm
+#
+# Copy this directory for another cluster and change `namespace`. Nothing else
+# in the base is cluster-specific: images resolve through ImageStreams in the
+# target namespace, and Routes take the cluster's default domain.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: user-cnuland
+resources: [../../base]

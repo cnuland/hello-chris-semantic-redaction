@@ -1,0 +1,25 @@
+# hello-chris-semantic-redaction -- the whole pattern, for any OpenShift namespace.
+#
+#   oc project <ns>
+#   oc apply -k deploy/base                 # objects (ImageStreams resolve names in-namespace)
+#   hack/openshift-build.sh                 # build the images in-cluster
+#
+# Overlays set the namespace and anything cluster-specific (deploy/overlays/tmm).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - images.yaml
+  - builds.yaml
+  - classifiers.yaml
+  - models.yaml
+  - services.yaml
+  - gateway.yaml
+  - networkpolicy.yaml
+  - ../portal
+labels:
+  - pairs: {app.kubernetes.io/part-of: hcsr}
+    includeSelectors: false
+    includeTemplates: true
+configMapGenerator:
+  - name: hcsr-praxis-config
+    files: [config.yaml=praxis/config.yaml]

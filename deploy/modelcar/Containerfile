@@ -1,0 +1,14 @@
+# ModelCar: the classifier weights, shipped as an OCI image.
+#
+# Both taxonomies in one image, because this pattern needs both axes. The
+# llm-d-sc server is model-agnostic: an initContainer copies /models/<name>
+# into a shared emptyDir, so a revision bump never rebuilds the service image.
+# (An initContainer copy works on every OpenShift/Kubernetes version; image
+# volumes would avoid the copy where the cluster supports them.)
+#
+# Build context: a directory holding complexity/ and sensitivity/, as written
+# by hack/fetch-models.sh. hack/build-modelcar.sh stages it.
+FROM registry.access.redhat.com/ubi9/ubi-minimal:latest
+COPY complexity /models/complexity
+COPY sensitivity /models/sensitivity
+USER 1001

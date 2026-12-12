@@ -1,0 +1,3 @@
+# classifier  hf_repo                       revision (digest-pinned; mirrors llm-d-sc classifiers/<name>.json)
+complexity    cnuland/llm-d-sc-complexity   c5f55ef419d268ba843c544dc00988d1e9878044
+sensitivity   cnuland/llm-d-sc-sensitivity  d82ff10d41fcf7d33f90e0597e6621bf1ff94ed4

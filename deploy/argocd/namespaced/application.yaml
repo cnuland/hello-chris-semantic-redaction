@@ -1,0 +1,22 @@
+# The pattern as an Argo CD Application, reconciled by the namespaced instance.
+# Lives in the SAME namespace as the instance and the workload.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hello-chris-semantic-redaction
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/cnuland/hello-chris-semantic-redaction.git
+    targetRevision: main
+    path: deploy/overlays/tmm
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: user-cnuland
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ApplyOutOfSyncOnly=true]
+  ignoreDifferences:
+    - group: image.openshift.io
+      kind: ImageStream
+      jsonPointers: [/spec/tags]

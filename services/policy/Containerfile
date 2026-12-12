@@ -1,0 +1,12 @@
+# Build from the REPO ROOT: podman build -f services/policy/Containerfile .
+# Policy service: binds three ports, one per Praxis cluster / trust zone.
+FROM registry.access.redhat.com/ubi9/python-312:latest
+WORKDIR /opt/app-root/src
+COPY services/policy/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY services/policy/classify.proto ./
+RUN python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. classify.proto
+COPY services/policy/*.py ./
+EXPOSE 8080 8081 8082 8090
+# Not uvicorn directly: the app serves three ports from one event loop.
+CMD ["python", "app.py"]

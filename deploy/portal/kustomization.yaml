@@ -1,0 +1,17 @@
+# Standalone portal. Point it at ANY instance of the stack:
+#
+#   oc apply -k deploy/portal                                   # same namespace as the stack
+#   kustomize edit set ... / or patch hcsr-portal-config GATEWAY_URL for a remote gateway
+#
+# It is also included by deploy/base, so a full deployment gets it automatically.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [portal.yaml]
+labels:
+  - pairs: {app.kubernetes.io/part-of: hcsr}
+    includeSelectors: false
+    includeTemplates: true
+configMapGenerator:
+  - name: hcsr-portal-config
+    literals:
+      - GATEWAY_URL=http://hcsr-praxis:8080

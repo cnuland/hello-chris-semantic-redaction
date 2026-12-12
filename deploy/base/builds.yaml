@@ -1,0 +1,67 @@
+# BuildConfigs. llm-d-sc builds straight from upstream Git at a pinned commit.
+# The others are binary builds fed by hack/openshift-build.sh, because their
+# context is this repo (or, for Praxis, the Praxis tree plus the filter crate),
+# and a binary build works without the repo being reachable from the cluster.
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata: {name: hcsr-llm-d-sc}
+spec:
+  source:
+    git:
+      uri: https://github.com/llm-d-incubation/llm-d-semantic-classifier.git
+      ref: e660fff96a5c4a4f1c98e02e2220c4f29689fe25
+  strategy:
+    dockerStrategy: {dockerfilePath: Containerfile}
+  output: {to: {kind: ImageStreamTag, name: "hcsr-llm-d-sc:latest"}}
+  resources: {requests: {cpu: "2", memory: 4Gi}, limits: {memory: 8Gi}}
+  runPolicy: Serial
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata: {name: hcsr-praxis}
+spec:
+  source: {type: Binary}
+  strategy:
+    dockerStrategy: {dockerfilePath: Containerfile.praxis}
+  output: {to: {kind: ImageStreamTag, name: "hcsr-praxis:latest"}}
+  resources: {requests: {cpu: "2", memory: 4Gi}, limits: {memory: 8Gi}}
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata: {name: hcsr-modelcar}
+spec:
+  source: {type: Binary}
+  strategy: {dockerStrategy: {dockerfilePath: Containerfile}}
+  output: {to: {kind: ImageStreamTag, name: "hcsr-modelcar:latest"}}
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata: {name: hcsr-redaction}
+spec:
+  source: {type: Binary}
+  strategy: {dockerStrategy: {dockerfilePath: services/redaction/Containerfile}}
+  output: {to: {kind: ImageStreamTag, name: "hcsr-redaction:latest"}}
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata: {name: hcsr-guardrail}
+spec:
+  source: {type: Binary}
+  strategy: {dockerStrategy: {dockerfilePath: services/guardrail/Containerfile}}
+  output: {to: {kind: ImageStreamTag, name: "hcsr-guardrail:latest"}}
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata: {name: hcsr-policy}
+spec:
+  source: {type: Binary}
+  strategy: {dockerStrategy: {dockerfilePath: services/policy/Containerfile}}
+  output: {to: {kind: ImageStreamTag, name: "hcsr-policy:latest"}}
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata: {name: hcsr-saas-edge}
+spec:
+  source: {type: Binary}
+  strategy: {dockerStrategy: {dockerfilePath: services/saas-edge/Containerfile}}
+  output: {to: {kind: ImageStreamTag, name: "hcsr-saas-edge:latest"}}

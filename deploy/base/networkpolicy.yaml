@@ -1,0 +1,61 @@
+# The trust boundary, enforced by the network rather than by convention.
+# Every policy selects only this demo's pods; nothing else in the namespace is affected.
+#
+# 1. Nobody bypasses the gateway: only Praxis may reach the policy service's zone ports.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: hcsr-policy-from-gateway-only}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-policy}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-praxis}}}]
+---
+# 2. The redaction service holds the placeholder->value maps (PHI). Only the
+#    policy service may talk to it, so nothing else can ask for a restore.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: hcsr-redaction-from-policy-only}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-redaction}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-policy}}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: hcsr-guardrail-from-policy-only}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-guardrail}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-policy}}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: hcsr-classifiers-from-gateway-and-policy}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: classifier, app.kubernetes.io/part-of: hcsr}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-praxis}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: hcsr-policy}}
+---
+# 3. Only the external edge may leave the namespace. Everything that touches
+#    raw PHI (gateway, policy, redaction, guardrail, classifiers, local models)
+#    can reach the namespace and DNS and nothing else, so even a bug that sent
+#    raw text to the wrong URL could not get it out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: hcsr-no-egress-inside-boundary}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/part-of, operator: In, values: [hcsr]}
+      - {key: app.kubernetes.io/component, operator: NotIn, values: [saas-edge, model-external, portal]}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {}}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}}]
+      ports: [{protocol: UDP, port: 5353}, {protocol: TCP, port: 5353}, {protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
