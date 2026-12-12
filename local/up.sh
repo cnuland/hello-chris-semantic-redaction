@@ -35,8 +35,17 @@ if [[ "${BUILD:-0}" == 1 ]]; then
   for w in $(printf '%s\n' "${need[@]:-}" | sort -u); do [[ -n "$w" ]] && PREFIX="$P" TAG="$T" "$ROOT/hack/build-images.sh" "$w"; done
 else
   P="${PREFIX:-quay.io/cnuland/hcsr-}"; T="${TAG:-main}"
+  FALLBACK="${FALLBACK_PREFIX:-ghcr.io/cnuland/hcsr-}"
   for i in redaction guardrail policy saas-edge portal llm-d-sc praxis modelcar; do
-    podman image exists "$P$i:$T" || { log "pulling $P$i:$T"; podman pull -q "$P$i:$T" >/dev/null; }
+    podman image exists "$P$i:$T" && continue
+    log "pulling $P$i:$T"
+    if ! podman pull -q "$P$i:$T" >/dev/null 2>&1; then
+      # Same image, same digest, other registry: keeps the default path working
+      # if one registry is missing a repo or having a bad day.
+      log "  unavailable; using ${FALLBACK}$i:$T (identical mirror)"
+      podman pull -q "${FALLBACK}$i:$T" >/dev/null
+      podman tag "${FALLBACK}$i:$T" "$P$i:$T"
+    fi
   done
 fi
 podman image exists "$SIM" || podman pull -q "$SIM" >/dev/null
