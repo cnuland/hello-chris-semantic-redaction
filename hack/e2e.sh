@@ -35,8 +35,12 @@ case "$TARGET" in
   *) echo "TARGET must be podman, kubernetes or openshift" >&2; exit 2 ;;
 esac
 if [[ "$TARGET" == podman ]]; then
-  down() { podman stop -t 1 hcsr-sc-sensitivity >/dev/null; }
-  up()   { podman start hcsr-sc-sensitivity >/dev/null; for _ in $(seq 1 30); do podman logs hcsr-sc-sensitivity 2>&1 | tail -1 | grep -q READY && return; sleep 1; done; }
+  # Pause, not stop: a stopped container drops out of aardvark-dns, and lookups of its
+  # name are then forwarded upstream and can stall the gateway's resolver (seen in CI as
+  # EAI_AGAIN for hcsr-policy-local). Paused, the name still resolves and connections
+  # hang until the filter times out (as on Kubernetes, where the Service name outlives its pods).
+  down() { podman pause hcsr-sc-sensitivity >/dev/null; }
+  up()   { podman unpause hcsr-sc-sensitivity >/dev/null; }
 else
   # Outage injection. Under Argo CD self-heal, a scaled-down Deployment comes
   # straight back (and NetworkPolicies are allow-lists, so a "deny" can't
