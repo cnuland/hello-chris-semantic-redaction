@@ -70,16 +70,16 @@ pseudonymized. See [S5](#the-scenarios).
 
 ## Quick start: Podman (no Kubernetes)
 
-For local development and offline demos. It runs the same containers, the same
+For local development and laptop demos. It runs the same containers, the same
 Praxis config file and the same scenarios as the Kubernetes deployment.
 
 ```bash
 git clone https://github.com/cnuland/hello-chris-semantic-redaction.git
 cd hello-chris-semantic-redaction
-local/up.sh            # pulls the published images from quay.io/cnuland (~1.5 GB) and starts the stack
+local/up.sh            # pulls the published images from quay.io/cnuland (~2.3 GB download) and starts the stack
 demo/hcsr run --all    # every scenario, explained
-open http://localhost:8088
-local/down.sh          # stop
+open http://localhost:8088   # macOS; on Linux use xdg-open, or just browse to it
+local/down.sh          # stop (keeps the images and the 'hcsr' network, so the next up.sh is fast)
 ```
 
 `local/up.sh` starts 11 containers on a Podman network called `hcsr`:
@@ -95,8 +95,17 @@ local/down.sh          # stop
 | `hcsr-sim-local-small`, `-local-large`, `-external` | **simulated vLLM** servers ([llm-d-inference-sim](https://github.com/llm-d/llm-d-inference-sim)), so no GPU is needed |
 | `hcsr-portal` | the visual portal · **:8088** |
 
-Prerequisites: Podman 5+, `curl`, Python 3 for the CLI. Ports can be changed
+Prerequisites: Podman 5+, `curl`, and Python 3.9+ for the CLI (standard library only;
+the macOS `/usr/bin/python3` works). Ports can be changed
 with `GATEWAY_PORT`, `PORTAL_PORT`, `POLICY_PORT`.
+
+To remove everything afterwards, including the images and the network:
+
+```bash
+local/down.sh
+podman network rm hcsr
+podman images --format '{{.Repository}}:{{.Tag}}' | grep -E '/cnuland/hcsr-|llm-d-inference-sim' | xargs podman rmi
+```
 
 ### Building from source (optional)
 
@@ -152,13 +161,16 @@ external receipt, and the restored answer.
 Deep links run a scenario on load, one bookmark per beat of a talk:
 `/?s=S1`, `/?s=S3`, `/?s=S5`, ...
 
+The page talks to a small JSON API, which is also handy for scripted checks:
+`GET /api/scenarios`, `GET /api/matrix`, and `POST /api/run` with `{"prompt": "..."}`.
+
 **Deploying the portal on its own.** The portal is a thin proxy plus one page. Its
 only setting is `GATEWAY_URL`:
 
 ```bash
 kubectl apply -k deploy/portal -n <ns>                                      # alongside a stack in the same namespace
 kubectl set env -n <ns> deploy/hcsr-portal GATEWAY_URL=https://<some-other-gateway>   # or point it anywhere
-podman run -p 8088:8080 -e GATEWAY_URL=https://<any-gateway> ghcr.io/cnuland/hcsr-portal:main
+podman run -p 8088:8080 -e GATEWAY_URL=https://<any-gateway> quay.io/cnuland/hcsr-portal:main
 ```
 
 ---
